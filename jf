@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Run jobfleet from this repo, whatever the PATH or venv situation.
+#
+# `jobfleet` only exists on PATH if the venv is activated or pip-installed
+# globally, which is not the state a fresh clone or an agent's shell is in.
+# ./jf always works: it finds the repo's venv if there is one, falls back to
+# whatever python is around, and makes the package importable either way.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+export PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}"
+
+for candidate in "$here/.venv/bin/python" "$here/.venv/Scripts/python.exe"; do
+  [ -x "$candidate" ] && exec "$candidate" -m jobfleet.cli "$@"
+done
+
+for candidate in python3 python; do
+  if command -v "$candidate" >/dev/null 2>&1; then
+    exec "$candidate" -m jobfleet.cli "$@"
+  fi
+done
+
+echo "No Python found. Install Python 3.10+, then run: bash install.sh" >&2
+exit 1

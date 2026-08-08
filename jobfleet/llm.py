@@ -13,11 +13,12 @@ import os
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
-
-import anthropic
+from typing import TYPE_CHECKING, Any
 
 from . import cache, config
+
+if TYPE_CHECKING:  # pragma: no cover
+    import anthropic
 
 # Prompt caching needs a minimum prefix or it silently does nothing.
 # Values are per model, in tokens; ~4 chars/token is close enough to gate on.
@@ -52,8 +53,13 @@ _client: anthropic.Anthropic | None = None
 _lock = threading.RLock()
 
 
-def client() -> anthropic.Anthropic:
+def client() -> "anthropic.Anthropic":
+    """The SDK is imported here, not at module scope, so agent mode works with
+    the SDK absent. Agent mode is the no-API-key path; making every command
+    depend on the API client would make that claim false."""
     global _client
+    import anthropic
+
     with _lock:
         if _client is None:
             # Resolves ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or an `ant auth login`
@@ -186,6 +192,8 @@ def ask(
             u = Usage(model=model, cached_locally=True)
             _charge(u)
             return Reply(text=hit, usage=u)
+
+    import anthropic
 
     check_budget()
     try:

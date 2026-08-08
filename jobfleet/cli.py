@@ -26,10 +26,35 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 
-from . import analytics, apply, board, cache, config, db, discover, llm, outreach, people, pool
+
+def _preflight() -> None:
+    """Turn a missing dependency into one actionable line instead of a traceback.
+
+    Runs before the package imports below, because those are what fail on a
+    fresh clone whose installer has not run yet -- and a stack trace there reads
+    as "this project is broken" rather than "you have not installed it".
+    """
+    missing = [name for module, name in (("yaml", "pyyaml"), ("playwright", "playwright"))
+               if not __import__("importlib.util", fromlist=["util"]).find_spec(module)]
+    if missing:
+        windows = os.name == "nt"
+        script = ("powershell -ExecutionPolicy Bypass -File install.ps1" if windows
+                  else "bash install.sh")
+        raise SystemExit(
+            f"jobfleet is not installed yet (missing: {', '.join(missing)}).\n\n"
+            f"From the repo directory run:\n    {script}\n\n"
+            f"or install into the current Python:\n"
+            f"    pip install -e \".[all]\" && playwright install chrome"
+        )
+
+
+_preflight()
+
+from . import analytics, apply, board, cache, config, db, discover, llm, outreach, people, pool  # noqa: E402
 
 
 def _p(args) -> config.Profile:

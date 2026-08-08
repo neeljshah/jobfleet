@@ -4,7 +4,7 @@ description: Run the full job-search loop yourself, with no API key
 
 Run a complete jobfleet cycle for the user. **You are the model here.** There is
 no API key in this system — you search, you judge, you write, and you call
-`jobfleet agent` verbs to do the things a chat turn cannot: drive Chrome, fill a
+`./jf agent` verbs to do the things a chat turn cannot: drive Chrome, fill a
 form, upload a file, write to the database.
 
 Work through the phases in order. Do not skip the check at the top.
@@ -13,9 +13,16 @@ Work through the phases in order. Do not skip the check at the top.
 
 ## 0. Orient
 
+`./jf` is the launcher in the repo root — use it rather than a bare `jobfleet`,
+which only exists on PATH if a venv is activated. On Windows use `jf.cmd`.
+
 ```bash
-jobfleet agent status
+./jf agent status
 ```
+
+If that says jobfleet is not installed, run `bash install.sh` (or
+`powershell -ExecutionPolicy Bypass -File install.ps1`) and try again. If it
+says no profile exists, run `./jf setup` — it builds one from the user's resume.
 
 Read what comes back. If `halted` is true, stop and tell the user — the kill
 switch is set and nothing should run.
@@ -46,7 +53,7 @@ record as 0.8 wastes one of their application slots. Write a one-line reason you
 would be willing to show them.
 
 ```bash
-jobfleet agent add-jobs <<'JSON'
+./jf agent add-jobs <<'JSON'
 {"jobs": [
   {"company": "...", "title": "...", "url": "https://...",
    "location": "...", "salary": "", "summary": "...",
@@ -60,14 +67,14 @@ JSON
 ## 2. Pick what to apply to
 
 ```bash
-jobfleet agent queue --limit 10 --min-score 0.55
+./jf agent queue --limit 10 --min-score 0.55
 ```
 
 ---
 
 ## 3. Tailor a resume, per job
 
-For each job: `jobfleet agent posting --job ID`, then WebFetch the URL for the
+For each job: `./jf agent posting --job ID`, then WebFetch the URL for the
 full posting text.
 
 Write a tailored resume to a `.txt` file. **Reorder and reword what is already
@@ -76,7 +83,7 @@ is not in their resume or evidence.** If the posting wants something they lack,
 leave it out.
 
 ```bash
-jobfleet agent save-resume --job ID --file /path/to/tailored.txt --variant impact
+./jf agent save-resume --job ID --file /path/to/tailored.txt --variant impact
 ```
 
 It returns an `ats` score — the share of the posting's own vocabulary that made
@@ -88,14 +95,14 @@ only work in terms their real experience supports.
 ## 4. Fill the form
 
 ```bash
-jobfleet agent fields --job ID
+./jf agent fields --job ID
 ```
 
 You get every control on the page plus their canned answers. Return a map of
 `ref` to the exact text to type:
 
 ```bash
-jobfleet agent fill --job ID <<'JSON'
+./jf agent fill --job ID <<'JSON'
 {"fields": {"f0": "Alex", "f1": "Rivera", "f2": "alex@example.com"}}
 JSON
 ```
@@ -115,7 +122,7 @@ The response includes a screenshot path and `can_submit`.
 fields actually took the values, and that the resume attached.
 
 ```bash
-jobfleet agent submit --job ID
+./jf agent submit --job ID
 ```
 
 It refuses on its own if any required field is still empty. If `can_submit` was
@@ -138,7 +145,7 @@ that domain and applied it to this name. Anything else is a guess, and a guess
 that bounces damages their sending reputation for every later message.
 
 ```bash
-jobfleet agent contact --job ID <<'JSON'
+./jf agent contact --job ID <<'JSON'
 {"name": "...", "role": "...", "email": "...", "email_confidence": 0.9,
  "linkedin": "...", "evidence": ["https://source1", "https://source2"]}
 JSON
@@ -157,7 +164,7 @@ with a real number if their resume has one. A small, easy ask. Plain sentences,
 no em dashes, no "I hope this finds you well", no "I would be a great fit".
 
 ```bash
-jobfleet agent draft --job ID <<'JSON'
+./jf agent draft --job ID <<'JSON'
 {"contact_id": 3, "to_name": "...", "to_email": "...", "company": "...",
  "subject": "...", "body": "...", "variant": "specific"}
 JSON
@@ -166,7 +173,7 @@ JSON
 It lands in their Gmail drafts, or as an `.eml` file.
 
 **Sending is a separate, explicit step and is off by default.** If their profile
-has `auto_send: true`, you may call `jobfleet agent send --draft ID` — after
+has `auto_send: true`, you may call `./jf agent send --draft ID` — after
 showing the user the text. If it is not set, leave the drafts and tell them
 where they are. Do not enable it for them.
 
@@ -175,8 +182,8 @@ where they are. Do not enable it for them.
 ## 8. Close out
 
 ```bash
-jobfleet agent close     # releases the browser
-jobfleet stats
+./jf agent close     # releases the browser
+./jf stats
 ```
 
 Then report to the user, plainly:
@@ -199,6 +206,6 @@ Lead with the outcome, not the process.
 2. **Never answer a required question you cannot support.** Let the application
    stop. Tell them what to add.
 3. **Look at the screenshot before you submit.**
-4. **Check the kill switch** between phases. If `jobfleet stop` has run, stop.
+4. **Check the kill switch** between phases. If `./jf stop` has run, stop.
 5. **Report what actually happened**, including what failed. If you applied to
    four and two stalled, say four and two.

@@ -6,17 +6,27 @@ The normal path has Python calling the Anthropic API, which needs a key.
 Claude Code is already authenticated through your subscription and can already
 search the web and read pages. What it cannot do from a chat turn is drive a
 browser, type into a form, attach a file, or keep a database. So it does the
-thinking and calls `jobfleet agent` verbs for the rest.
+thinking and calls `./jf agent` verbs for the rest.
 
 No API key anywhere in the system.
 
 ## Using it
 
-Open this repo in Claude Code and type:
+```bash
+git clone https://github.com/neeljshah/jobfleet
+cd jobfleet
+bash install.sh          # or: powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+Then open the repo in Claude Code and type:
 
 ```
 /jobfleet
 ```
+
+**Commands go through `./jf`** (or `jf.cmd` on Windows), the launcher in the repo
+root. A bare `jobfleet` only resolves when a venv is activated, which is not the
+state an agent's shell is in.
 
 That loads the runbook in `.claude/commands/jobfleet.md` and Claude works
 through the whole cycle: search, score, tailor, fill, look at the screenshot,
@@ -63,24 +73,24 @@ Every one takes and returns JSON on stdout.
 ### Worked example
 
 ```bash
-jobfleet agent status
+./jf agent status
 
-jobfleet agent add-jobs <<'JSON'
+./jf agent add-jobs <<'JSON'
 {"jobs": [{"company": "Acme", "title": "Data Analyst",
            "url": "https://boards.greenhouse.io/acme/jobs/123",
            "location": "Chicago, IL", "score": 0.78,
            "reason": "SQL and dashboards, junior-friendly"}]}
 JSON
 
-jobfleet agent queue --limit 5 --min-score 0.55
-jobfleet agent fields --job a1b2c3
+./jf agent queue --limit 5 --min-score 0.55
+./jf agent fields --job a1b2c3
 
-jobfleet agent fill --job a1b2c3 --file ~/tailored.pdf <<'JSON'
+./jf agent fill --job a1b2c3 --file ~/tailored.pdf <<'JSON'
 {"fields": {"f0": "Alex", "f1": "Rivera", "f2": "alex@example.com"}}
 JSON
 # -> screenshot path, can_submit, unanswered_required
 
-jobfleet agent submit --job a1b2c3
+./jf agent submit --job a1b2c3
 ```
 
 ## Two things the design guarantees
@@ -102,7 +112,7 @@ Identical to API-key mode:
 - Never invent an employer, date, degree, metric, or email address.
 - A required question that cannot be answered honestly blocks the submit.
 - Sending is off unless `auto_send: true`.
-- The kill switch (`jobfleet stop`) halts everything.
+- The kill switch (`./jf stop`) halts everything.
 - Daily caps and the three-per-company throttle apply.
 
 The runbook states all of these to the agent directly, and the `submit` verb

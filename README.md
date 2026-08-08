@@ -7,11 +7,27 @@ want, tailors your resume to each posting, drives Chrome to fill and submit the
 application, finds the specific human who owns the req, and writes them an email
 that lands in your drafts.
 
-You run one command. You read the drafts and press send. That is the whole job.
+You read the drafts and press send. That is the whole job.
+
+## Two ways to run it
+
+**With Claude Code, no API key.** Claude is already authenticated through your
+subscription, so it does the searching and writing and jobfleet drives the
+browser and keeps the records. Clone it, run the installer, then in Claude Code:
+
+```
+/jobfleet
+```
+
+**With an API key**, for unattended runs on a schedule:
 
 ```
 jobfleet run
 ```
+
+Same database, same profile, same screenshots — move between them freely. Agent
+mode for the first cycles and hard applications; a key later for the overnight
+grind. Details in [docs/AGENT-MODE.md](docs/AGENT-MODE.md).
 
 **It is not a software-jobs tool.** Discovery is built from your own titles,
 industry, and the boards your field actually uses — there are worked profiles
@@ -23,6 +39,7 @@ healthcare, teaching, finance, trades, legal, nonprofit, and research.
 
 | | |
 |---|---|
+| [Agent mode](docs/AGENT-MODE.md) | Running it with Claude Code and no API key |
 | [Quickstart](docs/QUICKSTART.md) | Ten minutes, no programming needed |
 | [Playbook](docs/PLAYBOOK.md) | How to actually run a search: week one, then steady state |
 | [Industries](docs/INDUSTRIES.md) | Tuning it for your field, with worked config |
