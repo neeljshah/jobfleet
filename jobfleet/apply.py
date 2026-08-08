@@ -47,6 +47,12 @@ _SCRAPE = """
       label: (label(el) || '').replace(/\\s+/g, ' ').trim().slice(0, 200),
       required: el.required || el.getAttribute('aria-required') === 'true',
       value: el.value || '',
+      // React/Greenhouse render dropdowns as text inputs with role=combobox.
+      // They look fillable and are not: typing into one leaves the underlying
+      // value unset, so the field silently stays empty.
+      combobox: el.getAttribute('role') === 'combobox'
+        || el.getAttribute('aria-haspopup') === 'true'
+        || el.getAttribute('aria-autocomplete') === 'list',
       options: el.tagName === 'SELECT'
         ? [...el.options].map(o => o.text.trim()).slice(0, 40) : []
     });
@@ -174,19 +180,62 @@ def _fill(page, p: config.Profile, plan: list[dict], fields: dict[str, dict], jo
             if field.get("required"):
                 unanswered.append(field["label"])
             continue
-        loc = page.locator(f'[data-jf="{item["ref"]}"]')
         try:
-            if field["tag"] == "select":
-                loc.select_option(label=value, timeout=4000)
-            elif field["type"] in ("checkbox", "radio"):
-                if value.strip().lower() in ("yes", "true", "1", "on", "checked"):
-                    loc.check(timeout=4000)
-            else:
-                loc.fill(value, timeout=4000)
+            set_field(page, item["ref"], field, value)
             filled += 1
         except Exception as exc:
             db.log("fill_error", p.name, job["id"], field=field["label"], error=str(exc)[:200])
     return {"filled": filled, "unanswered": unanswered}
+
+
+def set_field(page, ref: str, field: dict, value: str) -> None:
+    """Put `value` into one control, by whatever interaction that control needs.
+
+    Raises on failure so callers can record it rather than reporting a fill that
+    did not happen.
+    """
+    loc = page.locator(f'[data-jf="{ref}"]')
+    if field.get("combobox"):
+        _set_combobox(page, loc, str(value))
+    elif field["tag"] == "select":
+        loc.select_option(label=str(value), timeout=4000)
+    elif field["type"] in ("checkbox", "radio"):
+        if str(value).strip().lower() in ("yes", "true", "1", "on", "checked"):
+            loc.check(timeout=4000)
+    else:
+        loc.fill(str(value), timeout=4000)
+
+
+def _set_combobox(page, loc, value: str) -> None:
+    """Open the dropdown, type, and pick the option -- the only thing these
+    widgets respond to. Typing alone leaves the real value unset.
+
+    Options are scoped to the listbox this input owns via aria-controls/owns.
+    A page-wide `[role=option]` search picks up whatever other widget happens to
+    be open: typing "May" into an end-date month matched "Mayotte" in the phone
+    country list, which is a wrong value silently entered into a real
+    application.
+    """
+    loc.click(timeout=5000)
+    try:
+        loc.fill("", timeout=2000)
+    except Exception:
+        pass
+    loc.type(value, delay=25)
+    page.wait_for_timeout(700)
+
+    listbox_id = loc.get_attribute("aria-controls") or loc.get_attribute("aria-owns")
+    scope = page.locator(f'#{listbox_id}') if listbox_id else None
+    options = scope.locator('[role="option"]') if scope and scope.count() else None
+
+    if options and options.count():
+        exact = options.filter(has_text=re.compile(rf"^\s*{re.escape(value)}\s*$", re.I))
+        (exact.first if exact.count() else options.first).click(timeout=4000)
+    else:
+        # No addressable listbox: let the widget's own highlight decide, which
+        # is what a person pressing Enter would get.
+        page.keyboard.press("Enter")
+    page.wait_for_timeout(250)
 
 
 def _upload(page, resume_path: str) -> int:

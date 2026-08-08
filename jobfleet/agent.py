@@ -166,9 +166,17 @@ def save_resume(p: config.Profile, job_id: str, path: str, variant: str) -> int:
         return out({"error": f"no file at {path}"})
     text = src.read_text(encoding="utf-8", errors="replace") if src.suffix == ".txt" else ""
     job = db.rows("SELECT * FROM jobs WHERE id=?", (job_id,))
-    report = {}
-    if text and job:
-        report = ats.coverage(text, db.field(job[0], "description") or text)
+    posting = db.field(job[0], "description") if job else ""
+    if not posting:
+        # Scoring a resume against itself returns 1.0 and means nothing. Say so
+        # rather than handing back a number that looks like a pass.
+        report = {"score": None, "note": "no stored posting text, so coverage was "
+                                         "not scored -- pass the posting text via "
+                                         "add-jobs `summary` to get a real score"}
+    elif text:
+        report = ats.coverage(text, posting)
+    else:
+        report = {"score": None, "note": "resume is a PDF, so text coverage was not scored"}
     final = resume_mod.as_pdf(str(src)) if src.suffix == ".txt" else str(src)
     db.record_application(job_id, p.name, "queued", variant=variant, resume_path=final)
     db.log("agent_resume", p.name, job_id, variant=variant, path=final,
@@ -214,15 +222,8 @@ def fill(p: config.Profile, job_id: str, mapping: dict[str, str], resume_path: s
         field = scraped.get(ref)
         if not field or value in (None, ""):
             continue
-        loc = page.locator(f'[data-jf="{ref}"]')
         try:
-            if field["tag"] == "select":
-                loc.select_option(label=value, timeout=4000)
-            elif field["type"] in ("checkbox", "radio"):
-                if str(value).strip().lower() in ("yes", "true", "1", "on", "checked"):
-                    loc.check(timeout=4000)
-            else:
-                loc.fill(str(value), timeout=4000)
+            apply.set_field(page, ref, field, value)
             filled += 1
         except Exception as exc:
             failed.append({"ref": ref, "error": str(exc)[:200]})
@@ -288,14 +289,7 @@ def submit(p: config.Profile, job_id: str) -> int:
             if not field or not value:
                 continue
             try:
-                loc = page.locator(f'[data-jf="{ref}"]')
-                if field["tag"] == "select":
-                    loc.select_option(label=str(value), timeout=4000)
-                elif field["type"] in ("checkbox", "radio"):
-                    if str(value).strip().lower() in ("yes", "true", "1", "on", "checked"):
-                        loc.check(timeout=4000)
-                else:
-                    loc.fill(str(value), timeout=4000)
+                apply.set_field(page, ref, field, str(value))
                 replayed += 1
             except Exception:
                 continue
