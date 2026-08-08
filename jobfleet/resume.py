@@ -40,13 +40,19 @@ def tailor(p: config.Profile, job: Any, description: str = "") -> tuple[str, str
 
     variant = analytics.pick_variant("resume", p.name)
     angle = analytics.VARIANTS["resume"][variant]
-    posting = llm.trim(description or job["description"] or "", 3000)
+    posting = llm.trim(description or db.field(job, "description"), 3000)
     prompt = (
         f"Posting:\n"
         f"  {job['title']} at {job['company']} ({job['location']})\n"
         f"{posting}\n\n"
         f"Emphasis for this version: {angle}\n\n"
         f"Source resume (the only facts you may use):\n{source}"
+        + (
+            f"\n\nAlso verified, from the candidate's own published work "
+            f"(GitHub, portfolio, publications). You may draw on these the same "
+            f"way you draw on the resume:\n{llm.trim(p.evidence, 800)}"
+            if p.evidence else ""
+        )
     )
     text = llm.ask(
         prompt, system=_SYSTEM, model=p.model_for("write"), effort=p.effort, max_tokens=6000

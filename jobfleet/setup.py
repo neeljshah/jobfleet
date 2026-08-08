@@ -197,33 +197,62 @@ def _wrap(text: str, width: int = 72) -> list[str]:
     return [line for para in text.split("\n") for line in textwrap.wrap(para, width) or [""]]
 
 
-def _render(got, locations, remote_ok, min_salary, exclude, answers, auto, resume_path) -> str:
-    def block(value, indent="  "):
-        return yaml.safe_dump(value, sort_keys=False, allow_unicode=True, default_flow_style=False).rstrip()
+def _kv(key: str, value) -> str:
+    """One `key: value` line, correctly quoted and escaped by the YAML dumper.
 
-    story = "\n".join(f"  {line}" for line in got.get("story", "").split("\n"))
+    Dumping a bare scalar emits a document-end marker (`...`) that corrupts the
+    file, so always dump a mapping and take the whole line.
+    """
+    return yaml.safe_dump({key: value}, sort_keys=False, allow_unicode=True,
+                          default_flow_style=False).rstrip()
+
+
+def _nested(value, indent: int = 2) -> str:
+    """A nested block, indented to sit under its parent key."""
+    if not value:
+        return " " * indent + ("[]" if isinstance(value, list) else "{}")
+    text = yaml.safe_dump(value, sort_keys=False, allow_unicode=True,
+                          default_flow_style=False).rstrip()
+    pad = " " * indent
+    return "\n".join(pad + line for line in text.splitlines())
+
+
+def _render(got, locations, remote_ok, min_salary, exclude, answers, auto, resume_path,
+            industry: str = "", sources: list[str] | None = None) -> str:
+    story = "\n".join(f"  {line}" for line in (got.get("story", "") or "").split("\n"))
     links = {k: got.get(k, "") for k in ("linkedin", "github", "website") if got.get(k)}
     return f"""# Written by `jobfleet setup`. Plain YAML -- edit it any time.
 # This is the only file with your name in it, and it is gitignored.
 
-name: {yaml.safe_dump(got.get('name',''), default_flow_style=True).strip()}
-email: {yaml.safe_dump(got.get('email',''), default_flow_style=True).strip()}
-phone: {yaml.safe_dump(got.get('phone',''), default_flow_style=True).strip()}
-location: {yaml.safe_dump(got.get('location',''), default_flow_style=True).strip()}
+{_kv('name', got.get('name', ''))}
+{_kv('email', got.get('email', ''))}
+{_kv('phone', got.get('phone', ''))}
+{_kv('location', got.get('location', ''))}
 links:
-{block(links) if links else '  {}'}
+{_nested(links)}
 
 # ---- what you want ----
-{block({'titles': got.get('titles', [])})}
-{block({'keywords': got.get('keywords', [])})}
-{block({'exclude': exclude})}
-{block({'locations': locations})}
-remote_ok: {str(remote_ok).lower()}
-min_salary: {min_salary or 0}
-seniority: {got.get('seniority', 'mid-level')}
+{_kv('industry', industry or got.get('industry', ''))}
+titles:
+{_nested(got.get('titles', []))}
+keywords:
+{_nested(got.get('keywords', []))}
+exclude:
+{_nested(exclude)}
+locations:
+{_nested(locations)}
+{_kv('remote_ok', bool(remote_ok))}
+{_kv('min_salary', int(min_salary) if str(min_salary).isdigit() else 0)}
+{_kv('seniority', got.get('seniority', 'mid-level'))}
 
 # ---- your material ----
-resume_path: {resume_path}
+{_kv('resume_path', resume_path)}
+
+# Anything else that proves what you can do: a GitHub profile, a portfolio, a
+# publication list, a Behance, a personal site. `jobfleet enrich` reads these
+# and folds the evidence into your story and keywords.
+sources:
+{_nested(sources or [])}
 
 # The factual boundary for everything written below. Edit freely; the more
 # specific and true this is, the better every email and resume gets.
@@ -234,10 +263,10 @@ story: |
 # submission rather than being guessed at, so adding more here means more
 # applications go through untouched.
 answers:
-{block(answers)}
+{_nested(answers)}
 
 # ---- behaviour ----
-auto_submit: {str(auto).lower()}
+{_kv('auto_submit', bool(auto))}
 daily_apply_cap: 40
 daily_draft_cap: 25
 headless: false

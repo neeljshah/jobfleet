@@ -150,7 +150,7 @@ def _plan(p: config.Profile, fields: list[dict], job: Any, description: str) -> 
         f"Candidate:\n  name: {p.name}\n  email: {p.email}\n  phone: {p.phone}\n"
         f"  location: {p.location}\n  links: {json.dumps(p.links)}\n"
         f"  known answers: {json.dumps(p.answers)}\n"
-        f"  background: {llm.trim(p.story, 800)}\n\n"
+        f"  background: {llm.trim(p.background, 800)}\n\n"
         f"Form fields:\n{json.dumps(fields, indent=1)[:12000]}"
     )
     return llm.ask(

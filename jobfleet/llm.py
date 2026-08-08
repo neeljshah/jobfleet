@@ -87,11 +87,22 @@ class Reply:
     raw: Any = None
 
     def json(self) -> Any:
-        """Parse the reply as JSON. Use with `schema=` so this can't fail on prose."""
+        """Parse the reply as JSON.
+
+        With `schema=` the API guarantees this parses. Without it -- or after the
+        structured-output fallback below -- the model may wrap JSON in a fence or
+        a sentence, so unwrap those before giving up.
+        """
         t = self.text.strip()
         if t.startswith("```"):
-            t = t.split("\n", 1)[1].rsplit("```", 1)[0]
-        return json.loads(t)
+            t = t.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+        try:
+            return json.loads(t)
+        except json.JSONDecodeError:
+            start, end = t.find("{"), t.rfind("}")
+            if start == -1 or end <= start:
+                raise
+            return json.loads(t[start : end + 1])
 
 
 _spend: list[Usage] = []
@@ -177,7 +188,22 @@ def ask(
             return Reply(text=hit, usage=u)
 
     check_budget()
-    resp = client().messages.create(**req)
+    try:
+        resp = client().messages.create(**req)
+    except anthropic.BadRequestError as exc:
+        # Structured outputs and the citations that web search returns can
+        # conflict. Rather than fail the whole run, ask for the same shape in
+        # the prompt and parse it -- Reply.json() handles fenced or wrapped JSON.
+        if not (schema and tools):
+            raise
+        db_log = f"structured output rejected with tools, retrying in-prompt: {exc}"[:300]
+        _note(db_log)
+        fallback = _build(
+            f"{prompt}\n\nReturn ONLY a JSON object matching this schema, with no "
+            f"prose and no code fence:\n{json.dumps(schema)}",
+            system, model, effort, max_tokens, None, tools,
+        )
+        resp = client().messages.create(**fallback)
 
     if resp.stop_reason == "refusal":
         raise RuntimeError(f"model declined this request ({getattr(resp, 'stop_details', None)})")
@@ -222,9 +248,15 @@ def _build(prompt, system, model, effort, max_tokens, schema, tools) -> dict:
     return req
 
 
+def _note(message: str) -> None:
+    from . import db
+
+    db.log("llm_note", note=message)
+
+
 def count(text: str, model: str = "claude-sonnet-5") -> int:
-    """Real token count from the API. Never estimate with tiktoken -- it is wrong
-    for Claude by 15-20% on prose and much more on code."""
+    """Real token count from the API. Never estimate with tiktoken -- it is
+    OpenAI's tokenizer and is wrong for Claude by 15-20% on prose, more on code."""
     return cache.memo(
         "count",
         {"m": model, "t": text},
@@ -235,13 +267,28 @@ def count(text: str, model: str = "claude-sonnet-5") -> int:
     )
 
 
+# No text is under 2 chars/token, so anything shorter than this cannot exceed
+# the budget and needs no API call to prove it.
+_CHARS_PER_TOKEN_FLOOR = 2
+
+
 def trim(text: str, max_tokens: int, model: str = "claude-sonnet-5") -> str:
-    """Cut oversized context down by characters, verified against a real count.
+    """Cut oversized context down, checking a real token count only when it matters.
+
+    `count()` is a network round trip, and trim is called on nearly every resume,
+    email, and form answer. Most of those are obviously short, so the cheap
+    character bound settles them without touching the API; only genuinely
+    borderline text pays for an exact count.
 
     Truncation is a last resort -- prefer sending less in the first place.
     """
-    if count(text, model) <= max_tokens:
+    if len(text) <= max_tokens * _CHARS_PER_TOKEN_FLOOR:
         return text
+    try:
+        if count(text, model) <= max_tokens:
+            return text
+    except Exception:
+        pass  # counting is an optimization; never let it fail the caller
     budget = max_tokens * 4
     head, tail = int(budget * 0.7), int(budget * 0.3)
     return f"{text[:head]}\n\n[... {len(text) - head - tail} characters trimmed ...]\n\n{text[-tail:]}"

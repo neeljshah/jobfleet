@@ -1,6 +1,7 @@
 # Never commit anyone's identity, credentials, or output.
 profiles/*.yaml
 !profiles/example.yaml
+!profiles/example-*.yaml
 credentials.json
 gmail_token.json
 *.pdf

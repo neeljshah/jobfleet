@@ -1,0 +1,71 @@
+# Example: product designer. In creative fields the portfolio is the evidence,
+# so `sources:` matters more here than anywhere -- run `jobfleet enrich` after
+# setup and the real project names end up in your emails.
+
+name: Sam Okafor
+email: sam@example.com
+phone: "+1 555 010 2277"
+location: Chicago, IL
+links:
+  linkedin: https://linkedin.com/in/example
+  website: https://samokafor.example.com
+
+industry: product design
+titles:
+  - product designer
+  - senior product designer
+  - design systems designer
+keywords: [design systems, Figma, user research, accessibility, prototyping]
+exclude: [unpaid, internship, contract to hire, "3+ years agency"]
+locations: [Chicago IL, remote US]
+remote_ok: true
+min_salary: 110000
+seniority: mid-level
+
+boards:
+  - Dribbble jobs
+  - Behance JobList
+  - AIGA design jobs
+  - Working Not Working
+
+resume_path: ~/Documents/resume.pdf
+
+# Read by `jobfleet enrich` and folded into every resume and email.
+sources:
+  - https://samokafor.example.com/work
+  - https://dribbble.com/example
+
+story: |
+  Three years designing the internal tooling nobody sees at a logistics company,
+  then two on the customer-facing side. Built the design system we still use:
+  40 components, adopted by four product teams, and it cut new-feature design
+  time roughly in half.
+  I run my own research sessions rather than handing it to a researcher, and I
+  care more about the boring flows than the marketing page. Looking for a team
+  where design is in the room for the decision, not handed a spec.
+
+answers:
+  authorized to work: "Yes"
+  require sponsorship: "No"
+  portfolio url: "https://samokafor.example.com/work"
+  years of experience: "5"
+  notice period: "Two weeks"
+  desired salary: "125000"
+  willing to relocate: "No, remote or Chicago"
+  how did you hear: "Company careers page"
+  pronouns: "they/them"
+
+auto_submit: true
+daily_apply_cap: 30
+daily_draft_cap: 20
+headless: false
+require_login:
+  - https://www.linkedin.com/login
+
+# Creative roles are won on the writing as much as the work. Worth the tokens.
+effort: high
+models:
+  judge: claude-opus-5
+  write: claude-sonnet-5
+  read: claude-sonnet-5
+  sort: claude-haiku-4-5

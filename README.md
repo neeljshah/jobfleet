@@ -13,6 +13,30 @@ You run one command. You read the drafts and press send. That is the whole job.
 jobfleet run
 ```
 
+**It is not a software-jobs tool.** Discovery is built from your own titles,
+industry, and the boards your field actually uses — there are worked profiles
+for [nursing](profiles/example-nurse.yaml) and [design](profiles/example-designer.yaml)
+alongside the software one, and [docs/INDUSTRIES.md](docs/INDUSTRIES.md) covers
+healthcare, teaching, finance, trades, legal, nonprofit, and research.
+
+### Documentation
+
+| | |
+|---|---|
+| [Quickstart](docs/QUICKSTART.md) | Ten minutes, no programming needed |
+| [Playbook](docs/PLAYBOOK.md) | How to actually run a search: week one, then steady state |
+| [Industries](docs/INDUSTRIES.md) | Tuning it for your field, with worked config |
+| [Architecture](docs/ARCHITECTURE.md) | Module map, data flow, invariants |
+| [Toolkit](docs/TOOLKIT.md) | The llm/cache/search layer, for reuse in any project |
+| [Safety](docs/SAFETY.md) | Every limit, and the harm it prevents |
+| [Troubleshooting](docs/TROUBLESHOOTING.md) | When something looks wrong |
+| [CLAUDE.md](CLAUDE.md) | For Claude Code: how to operate and extend this |
+
+**Using Claude Code?** Open this repo with it. [CLAUDE.md](CLAUDE.md) tells it
+how to interview you, tune the system to your industry, read the event log to
+diagnose a bad run, and extend the code without breaking the constraints that
+matter.
+
 ---
 
 ## Table of contents
@@ -128,6 +152,11 @@ story: |
   Comfortable being the person who gets called at 3am, tired of being the only
   one. Looking for a team with real platform investment, not a title bump.
 ```
+
+**`sources`** — anything public that proves you can do the work: a GitHub
+profile, a portfolio, publications, a personal site. `jobfleet enrich` reads
+them and folds real project names and credentials into every resume and email.
+In creative and research fields this matters more than the resume does.
 
 **`answers`** — canned answers to the questions every form asks. Keys are matched
 as substrings against the question text. These cost nothing, never involve the
@@ -543,6 +572,7 @@ carry their own `job_id` and `status` keys.
 ```
   Getting started
     jobfleet setup                  build your profile from your resume
+    jobfleet enrich                 read your GitHub/portfolio into your profile
     jobfleet doctor                 check the install, with fixes for what's missing
     jobfleet login                  sign into the sites that need it, once
 

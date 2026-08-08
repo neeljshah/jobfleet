@@ -12,6 +12,13 @@ links:
   website: https://example.com
 
 # ---- what you want -------------------------------------------------------
+# Your field, in plain words. Every search gets this as context, which is how
+# the same code works for nursing, design, or commercial real estate.
+# See profiles/example-nurse.yaml and example-designer.yaml, and docs/INDUSTRIES.md
+industry: software
+
+# Where you are GOING, not where you have been. Most people fill this in with
+# their current title -- which is the job they are trying to leave.
 titles:
   - backend engineer
   - platform engineer
@@ -23,9 +30,21 @@ remote_ok: true
 min_salary: 140000
 seniority: mid-level   # junior | mid-level | senior | staff
 
+# Where your field actually posts. The single highest-leverage field in this
+# file, and the one nobody thinks to fill in. Every industry is different.
+boards:
+  - Hacker News who is hiring
+  - Wellfound
+
 # ---- your material -------------------------------------------------------
 # Absolute path, or ~/ works. .pdf, .txt, and .md are all fine.
 resume_path: ~/Documents/resume.pdf
+
+# Anything else that proves you can do the work: GitHub, a portfolio,
+# publications, a personal site. `jobfleet enrich` reads these and folds real
+# projects and credentials into every resume and email.
+sources:
+  - https://github.com/example
 
 # Free text. The more honest detail here, the better everything downstream gets.
 # This is what the model uses to write, and what it is forbidden to go beyond.

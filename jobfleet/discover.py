@@ -59,14 +59,27 @@ SCORE_SCHEMA = {
 
 
 def _queries(p: config.Profile) -> list[str]:
+    """Build search queries for whatever field this person is actually in.
+
+    Nothing here assumes software. A nurse's profile produces nursing queries and
+    a nurse's job boards; the only inputs are their own titles, keywords, and
+    industry. `boards:` lets a profile name the places its field actually posts
+    (Idealist, Mediabistro, a state licensing board), since every industry has
+    its own and no generic list would cover them.
+    """
     where = p.locations or (["remote"] if p.remote_ok else [])
-    out = []
-    for title in p.titles or ["software engineer"]:
+    industry = f" {p.industry}" if p.industry else ""
+    out: list[str] = []
+
+    for title in p.titles or ([p.industry] if p.industry else ["jobs"]):
         for loc in where or [""]:
-            out.append(f"{title} {loc} jobs posted this week".strip())
+            out.append(f"{title}{industry} {loc} jobs posted this week".strip())
     for kw in p.keywords[:4]:
-        out.append(f"{kw} {p.seniority} openings hiring now".strip())
-    return out[:12]
+        out.append(f"{kw} {p.seniority}{industry} openings hiring now".strip())
+    for board in p.boards[:4]:
+        title = (p.titles or [p.industry or "jobs"])[0]
+        out.append(f"{title} openings on {board}".strip())
+    return out[:14]
 
 
 def find(p: config.Profile, *, limit: int = 40, freshness_hours: int = 12) -> list[dict[str, Any]]:
@@ -134,7 +147,7 @@ def score(p: config.Profile, jobs: list[dict[str, Any]]) -> list[dict[str, Any]]
         f"  minimum salary: {p.min_salary or 'unspecified'}\n"
         f"  keywords: {', '.join(p.keywords)}\n"
         f"  avoid: {', '.join(p.exclude)}\n"
-        f"  background: {llm.trim(p.story or p.resume_text, 1500)}\n\n"
+        f"  background: {llm.trim(p.background or p.resume_text, 1500)}\n\n"
         f"Postings:\n{listing}"
     )
     result = llm.ask(
@@ -160,7 +173,7 @@ def sweep(p: config.Profile, *, limit: int = 40) -> list[dict[str, Any]]:
 
 def describe(job: dict[str, Any] | Any) -> str:
     """Full posting text, fetched and cached. Needed for tailoring and answers."""
-    url = job["url"] if isinstance(job, dict) else job["url"]
+    url = db.field(job, "url")
     if not url:
         return ""
     text = search.fetch(url, "the full job description, requirements, and how to apply")

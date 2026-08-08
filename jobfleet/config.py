@@ -55,6 +55,7 @@ class Profile:
     links: dict[str, str] = field(default_factory=dict)
 
     # What they want
+    industry: str = ""  # "nursing", "graphic design", "commercial real estate"...
     titles: list[str] = field(default_factory=list)
     keywords: list[str] = field(default_factory=list)
     exclude: list[str] = field(default_factory=list)
@@ -65,8 +66,17 @@ class Profile:
 
     # Source material
     resume_path: str = ""
+    sources: list[str] = field(default_factory=list)  # github, portfolio, pubs, site
     story: str = ""  # free text: background, wins, what they're after
+    evidence: str = ""  # written by `jobfleet enrich` from the sources above
     answers: dict[str, str] = field(default_factory=dict)  # canned form answers
+    boards: list[str] = field(default_factory=list)  # industry job boards to search
+
+    @property
+    def background(self) -> str:
+        """Everything true about this person, for prompts that write on their behalf."""
+        parts = [self.story, self.evidence]
+        return "\n\n".join(p.strip() for p in parts if p and p.strip())
 
     # Behaviour
     auto_submit: bool = True
@@ -138,6 +148,7 @@ def load(name: str | None = None) -> Profile:
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     known = {f for f in Profile.__dataclass_fields__ if f != "raw"}
     prof = Profile(**{k: v for k, v in data.items() if k in known}, raw=data)
+    prof.raw["_file"] = path.stem  # so `jobfleet enrich` can write back here
     if prof.name == "unnamed":
         prof.name = path.stem
     return prof

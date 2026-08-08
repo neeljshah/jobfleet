@@ -69,7 +69,7 @@ def answer(p: config.Profile, question: str, *, job: Any = None, description: st
         f"Candidate profile:\n"
         f"  name: {p.name}\n  location: {p.location}\n"
         f"  links: {p.links}\n"
-        f"  background: {p.story}\n"
+        f"  background: {llm.trim(p.background, 1500)}\n"
         f"  known answers: {p.answers}\n\n"
         f"Resume:\n{llm.trim(p.resume_text, 2000)}"
     )

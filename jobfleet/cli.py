@@ -118,6 +118,36 @@ def cmd_login(args) -> int:
     return 0
 
 
+def cmd_enrich(args) -> int:
+    from . import sources
+
+    p = _p(args)
+    urls = list(p.sources) + [v for v in p.links.values() if v]
+    if not urls:
+        print("no sources to read. Add them to your profile:")
+        print("  sources:\n    - https://github.com/you\n    - https://your-portfolio.com")
+        return 1
+    print(f"reading {len(urls)} sources...")
+    gathered = sources.gather(p)
+    for url, data in gathered.items():
+        if isinstance(data, dict) and data.get("projects"):
+            print(f"  {url}  ->  {len(data['projects'])} projects, {', '.join(data['languages'][:4])}")
+        elif isinstance(data, dict) and data.get("error"):
+            print(f"  {url}  ->  unreadable ({data['error']})")
+        else:
+            print(f"  {url}  ->  {len(str(data)):,} characters")
+
+    text = sources.brief(p, gathered)
+    if not text:
+        print("nothing usable came back")
+        return 1
+    print("\n" + text + "\n")
+    where = sources.write_back(p, text)
+    print(f"saved to {where or 'nowhere -- could not find your profile file'}")
+    print("Every resume, email, and form answer now draws on this too.")
+    return 0
+
+
 def cmd_find(args) -> int:
     p = _p(args)
     board.pull(p)
@@ -330,6 +360,7 @@ def build_parser() -> argparse.ArgumentParser:
         return s
 
     add("setup", cmd_setup, help="build your profile from your resume")
+    add("enrich", cmd_enrich, help="read your GitHub/portfolio into your profile")
     add("doctor", cmd_doctor, help="check the install")
     add("login", cmd_login, help="sign into the sites that need it, once")
 

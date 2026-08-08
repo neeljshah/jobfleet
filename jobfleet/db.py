@@ -76,6 +76,17 @@ def write(sql: str, args: Iterable[Any] = ()) -> sqlite3.Cursor:
         return cur
 
 
+def field(job: Any, key: str, default: str = "") -> str:
+    """Read a key off a job whether it is a dict (from discover) or a sqlite Row
+    (from the database). A dict raises KeyError and a Row raises IndexError for a
+    missing key, so callers that handle only one of those break on the other."""
+    try:
+        value = job[key]
+    except (KeyError, IndexError, TypeError):
+        return default
+    return default if value is None else value
+
+
 def fingerprint(company: str, title: str, url: str = "") -> str:
     """Stable job id. Two friends who find the same req produce the same id,
     which is what makes cross-person dedupe work."""

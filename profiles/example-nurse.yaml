@@ -1,0 +1,70 @@
+# Example: ICU nurse. Nothing in jobfleet is software-specific -- the searches
+# are built from your titles, industry, and boards.
+# Copy to profiles/<yourname>.yaml and edit, or just run `jobfleet setup`.
+
+name: Jordan Ellis
+email: jordan.ellis@example.com
+phone: "+1 555 010 8842"
+location: Austin, TX
+links:
+  linkedin: https://linkedin.com/in/example
+
+industry: nursing
+titles:
+  - ICU nurse
+  - critical care nurse
+  - charge nurse
+keywords: [ACLS, sepsis protocol, level I trauma, EPIC, preceptor]
+exclude: [travel agency, per diem only, LPN, staffing agency]
+locations: [Austin TX, Round Rock TX]
+remote_ok: false
+min_salary: 85000
+seniority: senior
+
+# Where nursing actually posts. This is the highest-leverage field in the file.
+boards:
+  - Nurse.com
+  - Health eCareers
+  - Texas Hospital Association job board
+
+resume_path: ~/Documents/resume.pdf
+sources: []
+
+story: |
+  Four years on the ICU night float at a 400-bed level I trauma center. Took
+  over the sepsis protocol rollout when the lead left, trained 30 nurses on it,
+  and our door-to-antibiotic time went from 90 minutes to 41. I precept new
+  grads and I am the one charge calls when a code goes sideways.
+  I want a role where teaching is part of the job, not something I do on top
+  of a full assignment.
+
+# Credentials get asked on nearly every healthcare application. Every one you
+# add here is an application that completes without stopping for you.
+answers:
+  authorized to work: "Yes"
+  require sponsorship: "No"
+  license number: "RN 0912345"
+  license state: "Texas"
+  compact license: "Yes"
+  BLS certification: "Current, expires 03/2027"
+  ACLS certification: "Current, expires 03/2027"
+  years of experience: "4"
+  notice period: "Four weeks"
+  desired salary: "95000"
+  willing to relocate: "No"
+  shift preference: "Nights, open to rotating"
+  how did you hear: "Hospital careers page"
+
+auto_submit: true
+daily_apply_cap: 25
+daily_draft_cap: 15
+headless: false
+require_login:
+  - https://www.linkedin.com/login
+
+effort: medium
+models:
+  judge: claude-opus-5
+  write: claude-sonnet-5
+  read: claude-sonnet-5
+  sort: claude-haiku-4-5

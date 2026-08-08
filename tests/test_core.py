@@ -222,6 +222,124 @@ def test_mark_feeds_the_variant_table():
     assert not analytics.mark("email", "no-such-job", "reply")
 
 
+def test_setup_writes_yaml_that_actually_parses():
+    # The wizard writes this file for every new user. If it does not round-trip,
+    # nobody can get started at all.
+    import yaml
+
+    from jobfleet import setup as wizard
+
+    got = {"name": "Alex Rivera", "email": "a@b.com", "phone": "+1 555-0100",
+           "location": "Austin, TX", "linkedin": "https://li/x", "github": "https://gh/x",
+           "website": "", "titles": ["backend engineer", "platform engineer"],
+           "keywords": ["python", "k8s"], "seniority": "mid-level",
+           "story": 'Ran things: with a colon.\nAnd "quotes" too.'}
+    text = wizard._render(got, ["Austin", "remote US"], True, "150000", ["unpaid"],
+                          {"authorized to work": "Yes", "notice period": "Two weeks"},
+                          True, "/tmp/r.pdf", industry="software", sources=["https://gh/x"])
+    data = yaml.safe_load(text)
+    assert data["links"] == {"linkedin": "https://li/x", "github": "https://gh/x"}
+    assert data["answers"]["authorized to work"] == "Yes"
+    assert data["min_salary"] == 150000 and data["remote_ok"] is True
+    assert "colon" in data["story"] and "quotes" in data["story"]
+
+    written = pathlib.Path(tempfile.mkdtemp())
+    (written / "alex.yaml").write_text(text, encoding="utf-8")
+    os.environ["JOBFLEET_PROFILES"] = str(written)
+    try:
+        p = config.load("alex")
+        assert p.name == "Alex Rivera" and p.titles == got["titles"]
+        assert p.answers["notice period"] == "Two weeks" and p.min_salary == 150000
+    finally:
+        del os.environ["JOBFLEET_PROFILES"]
+
+
+def test_shipped_example_profiles_all_load():
+    here = pathlib.Path(__file__).resolve().parent.parent / "profiles"
+    if not here.exists():
+        return
+    os.environ["JOBFLEET_PROFILES"] = str(here)
+    try:
+        for path in here.glob("example*.yaml"):
+            p = config.load(path.stem)
+            assert p.name and p.titles, f"{path.name} is missing name or titles"
+            assert p.model_for("sort")
+    finally:
+        del os.environ["JOBFLEET_PROFILES"]
+
+
+def test_discovery_queries_are_not_software_specific():
+    from jobfleet import discover
+
+    nurse = config.Profile(industry="nursing", titles=["ICU nurse"], keywords=["ACLS"],
+                           locations=["Austin TX"], boards=["Nurse.com"], seniority="senior")
+    queries = " ".join(discover._queries(nurse)).lower()
+    assert "icu nurse" in queries and "nursing" in queries
+    assert "nurse.com" in queries          # the board made it into a query
+    assert "software" not in queries and "engineer" not in queries
+
+    # A profile with nothing but an industry still produces usable queries.
+    bare = config.Profile(industry="commercial real estate")
+    assert discover._queries(bare), "an industry alone must still yield queries"
+
+
+def test_field_reads_dicts_and_rows_alike():
+    jid = db.save_job({"company": "Cyberdyne", "title": "Tech", "url": "https://c.co/1"}, "tester")
+    row = db.rows("SELECT * FROM jobs WHERE id=?", (jid,))[0]
+    as_dict = {"company": "Cyberdyne", "title": "Tech"}
+    for job in (row, as_dict):
+        assert db.field(job, "company") == "Cyberdyne"
+        assert db.field(job, "nope", "fallback") == "fallback"   # no KeyError, no IndexError
+    # A NULL column reads as the default rather than None, so callers can
+    # concatenate the result without a guard.
+    db.write("UPDATE jobs SET description=NULL WHERE id=?", (jid,))
+    null_row = db.rows("SELECT * FROM jobs WHERE id=?", (jid,))[0]
+    assert db.field(null_row, "description", "none") == "none"
+
+
+def test_background_merges_story_and_evidence():
+    p = config.Profile(story="I ship things.", evidence="Wrote the thing, 400 stars.")
+    assert "ship things" in p.background and "400 stars" in p.background
+    assert config.Profile(story="only this").background == "only this"
+    assert config.Profile().background == ""
+
+
+def test_json_parsing_survives_fences_and_prose():
+    from jobfleet import llm as L
+
+    plain = L.Reply('{"a": 1}', L.Usage())
+    fenced = L.Reply('```json\n{"a": 1}\n```', L.Usage())
+    chatty = L.Reply('Here is the result:\n{"a": 1}\nHope that helps.', L.Usage())
+    for reply in (plain, fenced, chatty):
+        assert reply.json() == {"a": 1}
+
+
+def test_trim_avoids_a_network_call_for_obviously_short_text():
+    from jobfleet import llm as L
+
+    calls = []
+    original = L.count
+    L.count = lambda text, model="claude-sonnet-5": calls.append(text) or 999_999
+    try:
+        assert L.trim("short enough", 1000) == "short enough"
+        assert not calls, "trim must not call the API when the character bound settles it"
+        long_text = "x" * 9000
+        assert L.trim(long_text, 1000) != long_text  # over the bound: counted, then cut
+        assert calls
+    finally:
+        L.count = original
+
+
+def test_github_url_parsing():
+    from jobfleet import sources
+
+    for url in ("https://github.com/octocat", "http://github.com/octocat/",
+                "github.com/octocat"):
+        assert sources.GITHUB_USER.search(url).group(1) == "octocat"
+    # A repo URL is not a profile URL, and must not be treated as one.
+    assert not sources.GITHUB_USER.search("https://github.com/octocat/hello-world")
+
+
 def test_every_cli_command_parses():
     from jobfleet.cli import build_parser
 
@@ -231,7 +349,7 @@ def test_every_cli_command_parses():
         ["reach"], ["followup", "--after", "3"], ["run"], ["watch", "--every", "6h"],
         ["schedule", "--every", "6"], ["schedule", "--remove"], ["dash", "--port", "9000"],
         ["board", "pull"], ["mark", "abc", "sent"], ["mark", "abc", "reply", "--kind", "resume"],
-        ["stats", "--json"], ["export"], ["stop"], ["resume"],
+        ["stats", "--json"], ["export"], ["stop"], ["resume"], ["enrich"],
     ):
         assert parser.parse_args(argv).fn is not None
 

@@ -54,10 +54,10 @@ def compose(p: config.Profile, contact: dict[str, Any], job: Any, description: s
         f"Recipient: {contact['name']}, {contact.get('role','')} at {contact['company']}\n"
         f"Why them: {contact.get('why_them','')}\n"
         f"Role being applied for: {job['title']} ({job['location']})\n"
-        f"Posting: {llm.trim(description or job['description'] or '', 1200)}\n\n"
+        f"Posting: {llm.trim(description or db.field(job, 'description'), 1200)}\n\n"
         f"Angle for this email: {angle}\n\n"
         f"Sender: {p.name}, {p.location}\n"
-        f"Their background: {p.story}\n"
+        f"Their background: {llm.trim(p.background, 1500)}\n"
         f"Their resume:\n{llm.trim(p.resume_text, 2000)}"
     )
     text = llm.ask(
@@ -224,7 +224,7 @@ def followup(p: config.Profile, row: Any) -> dict[str, Any]:
         f"The original email, sent {int((time.time() - row['at']) / 86400)} days ago to "
         f"{row['name']} ({row['role']}) at {row['company']} about the {row['title']} role:\n\n"
         f"Subject: {row['subject']}\n{row['body']}\n\n"
-        f"Sender background: {llm.trim(p.story, 800)}",
+        f"Sender background: {llm.trim(p.background, 800)}",
         system=_FOLLOWUP_SYSTEM,
         model=p.model_for("write"),
         effort=p.effort,
