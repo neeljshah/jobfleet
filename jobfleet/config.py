@@ -118,7 +118,49 @@ def _pdf_text(path: Path) -> str:
         from pypdf import PdfReader
     except ImportError:
         return ""
-    return "\n".join((page.extract_text() or "") for page in PdfReader(str(path)).pages)
+    raw = "\n".join((page.extract_text() or "") for page in PdfReader(str(path)).pages)
+    return repair_vertical_text(raw)
+
+
+def repair_vertical_text(text: str) -> str:
+    """Rejoin text that a design tool laid out one character per line.
+
+    Resumes built in Canva, Figma, or InDesign frequently place each letter of a
+    heading as its own positioned element, and PDF extraction then returns them
+    one per line: Q\\nU\\nA\\nN\\nT... Left alone, that is both unreadable to the
+    model and a waste of tokens on every prompt that carries the resume.
+
+    Runs of three or more single-character lines are collapsed back into words.
+    Ordinary prose is untouched, since it has no such runs.
+    """
+    lines = text.split("\n")
+    out: list[str] = []
+    run: list[str] = []
+
+    def flush() -> None:
+        if not run:
+            return
+        # Three in a row is already unnatural; two could be real (a lone "I", "a").
+        out.append("".join(run).strip() if len(run) >= 3 else "\n".join(run))
+        run.clear()
+
+    for line in lines:
+        if len(line) == 1:  # a single character, or a single space between words
+            run.append(line)
+        else:
+            flush()
+            out.append(line)
+    flush()
+    return "\n".join(ln for ln in out if ln.strip() or ln == "")
+
+
+def looks_garbled(text: str) -> bool:
+    """True when extraction produced mostly fragments -- worth warning about."""
+    lines = [ln for ln in text.split("\n") if ln.strip()]
+    if len(lines) < 20:
+        return False
+    short = sum(1 for ln in lines if len(ln.strip()) <= 2)
+    return short / len(lines) > 0.3
 
 
 def profiles_dir() -> Path:

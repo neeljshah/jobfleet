@@ -222,6 +222,27 @@ def test_mark_feeds_the_variant_table():
     assert not analytics.mark("email", "no-such-job", "reply")
 
 
+def test_design_tool_resumes_are_repaired_not_left_as_confetti():
+    # Canva/Figma/InDesign resumes position each letter separately, so PDF
+    # extraction returns one character per line. Left alone it is unreadable to
+    # the model and wastes tokens on every prompt that carries the resume.
+    confetti = "\n".join(list("QUANTITATIVE") + [" "] + list("RESEARCH"))
+    assert config.repair_vertical_text(confetti) == "QUANTITATIVE RESEARCH"
+
+    # Ordinary prose must survive untouched, including legitimate short lines.
+    prose = "Neel Shah\nData Scientist\n\nBuilt a forecasting model at 8% MAPE."
+    assert config.repair_vertical_text(prose) == prose
+
+    # Two single-char lines could be real words ("I", "a") -- only 3+ collapse.
+    assert config.repair_vertical_text("I\na\nsentence") == "I\na\nsentence"
+
+
+def test_garbled_extraction_is_detectable():
+    assert config.looks_garbled("\n".join("X" for _ in range(50)))
+    assert not config.looks_garbled("\n".join(f"A real line number {i}" for i in range(50)))
+    assert not config.looks_garbled("too short to judge")
+
+
 def test_setup_writes_yaml_that_actually_parses():
     # The wizard writes this file for every new user. If it does not round-trip,
     # nobody can get started at all.

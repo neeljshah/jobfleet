@@ -86,6 +86,10 @@ def cmd_doctor(args) -> int:
     if p:
         print(f"\n  profile '{p.name}': {len(p.titles)} target titles, "
               f"{len(p.answers)} canned answers, auto_submit={p.auto_submit}")
+        if p.resume_text and config.looks_garbled(p.resume_text):
+            print("  WARNING: your resume extracts as fragments. If it was built in "
+                  "Canva or\n           Figma, export a plain-text version -- the model "
+                  "reads what we extract,\n           not what you see.")
         thin = [n for n, v in (("titles", p.titles), ("keywords", p.keywords),
                                ("story", p.story), ("answers", p.answers)) if not v]
         if thin:
