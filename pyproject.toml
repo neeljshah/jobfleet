@@ -1,0 +1,31 @@
+[project]
+name = "jobfleet"
+version = "0.1.0"
+description = "A job search that runs itself: finds roles, tailors resumes, applies in Chrome, and drafts outreach to real people."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+    "anthropic>=0.69",
+    "playwright>=1.44",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+# Everything below is optional. The tool degrades gracefully without any of it.
+pdf = ["pypdf>=4.0", "reportlab>=4.0"]
+gmail = ["google-api-python-client>=2.120", "google-auth-oauthlib>=1.2"]
+all = ["pypdf>=4.0", "reportlab>=4.0", "google-api-python-client>=2.120", "google-auth-oauthlib>=1.2"]
+
+[project.scripts]
+jobfleet = "jobfleet.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/neeljshah/jobfleet"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["jobfleet"]

@@ -1,0 +1,81 @@
+# Copy this to profiles/<yourname>.yaml and edit it.
+# This file is the ONLY place your identity lives. Everything else is shared code.
+#   JOBFLEET_PROFILE=yourname jobfleet doctor
+
+name: Alex Rivera
+email: alex.rivera@example.com
+phone: "+1 555 010 4477"
+location: Austin, TX
+links:
+  linkedin: https://linkedin.com/in/example
+  github: https://github.com/example
+  website: https://example.com
+
+# ---- what you want -------------------------------------------------------
+titles:
+  - backend engineer
+  - platform engineer
+  - infrastructure engineer
+keywords: [python, kubernetes, distributed systems, postgres]
+exclude: [unpaid, commission only, clearance required, staffing agency]
+locations: [Austin TX, remote US]
+remote_ok: true
+min_salary: 140000
+seniority: mid-level   # junior | mid-level | senior | staff
+
+# ---- your material -------------------------------------------------------
+# Absolute path, or ~/ works. .pdf, .txt, and .md are all fine.
+resume_path: ~/Documents/resume.pdf
+
+# Free text. The more honest detail here, the better everything downstream gets.
+# This is what the model uses to write, and what it is forbidden to go beyond.
+story: |
+  Four years building payments infrastructure. Owned the ledger service through
+  a migration from a single Postgres box to a sharded setup; cut p99 write
+  latency from 900ms to 120ms and it has not paged anyone since.
+  Comfortable being the person who gets called at 3am, tired of being the only
+  one. Looking for a team with real platform investment, not a title bump.
+
+# Canned answers. Keys are matched as substrings against the form's question
+# text, so keep them short and distinctive. These are answered with zero cost
+# and zero model calls, and they are what keeps the bot honest on the
+# questions where a wrong answer actually matters.
+answers:
+  authorized to work: "Yes"
+  require sponsorship: "No"
+  notice period: "Two weeks"
+  years of experience: "4"
+  willing to relocate: "No, but open to hybrid in Austin"
+  desired salary: "150000"
+  how did you hear: "Company careers page"
+  pronouns: "they/them"
+
+# ---- behaviour -----------------------------------------------------------
+# auto_submit: true presses the submit button without asking. false fills the
+# entire form, screenshots it, and leaves it for you. Either way, a required
+# question that cannot be answered honestly from this file stops the
+# submission -- the bot will not guess at a work-authorization answer.
+auto_submit: true
+daily_apply_cap: 40
+daily_draft_cap: 25
+
+# false shows you the browser doing the work, which is worth watching for the
+# first few runs.
+headless: false
+
+# Sites to open during `jobfleet login` so your sessions persist afterwards.
+require_login:
+  - https://www.linkedin.com/login
+  - https://my.greenhouse.io
+
+# ---- cost ----------------------------------------------------------------
+# effort: low | medium | high | xhigh | max. Higher means better writing and
+# more thorough research, at more tokens. medium is a good default.
+effort: medium
+
+# Override model routing per task class if you want. Defaults shown.
+models:
+  judge: claude-opus-5      # hardest calls
+  write: claude-sonnet-5    # resumes, emails, form answers
+  read: claude-sonnet-5     # web research and extraction
+  sort: claude-haiku-4-5    # scoring and classification, in bulk
