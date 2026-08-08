@@ -8,10 +8,15 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import threading
 import time
 from typing import Any
 
 from . import config
+
+# One connection shared across worker threads, so every write goes through this.
+# sqlite will not serialize concurrent writes on a shared connection for us.
+_lock = threading.RLock()
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS cache (
@@ -43,25 +48,27 @@ def key(namespace: str, payload: Any) -> str:
 
 
 def get(k: str) -> Any | None:
-    row = conn().execute("SELECT v, dies FROM cache WHERE k=?", (k,)).fetchone()
-    if not row:
-        return None
-    if row[1] < time.time():
-        conn().execute("DELETE FROM cache WHERE k=?", (k,))
+    with _lock:
+        row = conn().execute("SELECT v, dies FROM cache WHERE k=?", (k,)).fetchone()
+        if not row:
+            return None
+        if row[1] < time.time():
+            conn().execute("DELETE FROM cache WHERE k=?", (k,))
+            conn().commit()
+            return None
+        conn().execute("UPDATE cache SET hits=hits+1 WHERE k=?", (k,))
         conn().commit()
-        return None
-    conn().execute("UPDATE cache SET hits=hits+1 WHERE k=?", (k,))
-    conn().commit()
-    return json.loads(row[0])
+        return json.loads(row[0])
 
 
 def put(k: str, value: Any, ttl: float = 86400.0) -> None:
     now = time.time()
-    conn().execute(
-        "INSERT OR REPLACE INTO cache (k, ns, v, born, dies, hits) VALUES (?,?,?,?,?,0)",
-        (k, k.split(":", 1)[0], json.dumps(value, default=str), now, now + ttl),
-    )
-    conn().commit()
+    with _lock:
+        conn().execute(
+            "INSERT OR REPLACE INTO cache (k, ns, v, born, dies, hits) VALUES (?,?,?,?,?,0)",
+            (k, k.split(":", 1)[0], json.dumps(value, default=str), now, now + ttl),
+        )
+        conn().commit()
 
 
 def memo(namespace: str, payload: Any, produce, ttl: float = 86400.0) -> Any:
@@ -76,9 +83,10 @@ def memo(namespace: str, payload: Any, produce, ttl: float = 86400.0) -> Any:
 
 
 def sweep() -> int:
-    cur = conn().execute("DELETE FROM cache WHERE dies < ?", (time.time(),))
-    conn().commit()
-    return cur.rowcount
+    with _lock:
+        cur = conn().execute("DELETE FROM cache WHERE dies < ?", (time.time(),))
+        conn().commit()
+        return cur.rowcount
 
 
 def stats() -> dict[str, Any]:

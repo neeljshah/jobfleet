@@ -1,16 +1,25 @@
 """jobfleet command line.
 
-    jobfleet doctor                 check the install
+  Getting started
+    jobfleet setup                  build your profile from your resume
+    jobfleet doctor                 check the install, with fixes for what's missing
     jobfleet login                  sign into the sites that need it, once
+
+  The loop
+    jobfleet run [--dry]            find, apply, reach -- everything
     jobfleet find                   search for jobs and score them
     jobfleet apply [--dry]          fill and submit applications
     jobfleet reach                  find people and draft emails to them
-    jobfleet run                    find, apply, reach -- the whole loop
-    jobfleet watch [--every 6h]     run the loop on a schedule
-    jobfleet dash                   open the local control panel
-    jobfleet board push|pull        sync the shared job board
-    jobfleet mark <job-id> <outcome>  record a reply/interview/offer
+    jobfleet followup               second touch on sent email that got no reply
+    jobfleet watch [--every 6h]     keep running, in this terminal
+    jobfleet schedule [--every 6h]  keep running, without this terminal
+
+  Seeing and steering
+    jobfleet dash                   the control panel, with the stop button
     jobfleet stats                  what is working
+    jobfleet export                 everything as a CSV
+    jobfleet mark <job-id> <outcome>  record sent/reply/interview/offer
+    jobfleet board push|pull        sync the shared job board
     jobfleet stop | resume          the kill switch
 """
 from __future__ import annotations
@@ -20,11 +29,22 @@ import json
 import sys
 import time
 
-from . import analytics, apply, board, cache, config, db, discover, llm, outreach, people
+from . import analytics, apply, board, cache, config, db, discover, llm, outreach, people, pool
 
 
 def _p(args) -> config.Profile:
-    return config.load(args.profile)
+    try:
+        return config.load(args.profile)
+    except SystemExit as exc:
+        if "pick a profile" in str(exc) or "no profile at" in str(exc):
+            raise SystemExit(f"{exc}\n\nNo profile yet? Run:  jobfleet setup") from None
+        raise
+
+
+def cmd_setup(args) -> int:
+    from . import setup
+
+    return setup.run(args.profile or "")
 
 
 def cmd_doctor(args) -> int:
@@ -33,19 +53,56 @@ def cmd_doctor(args) -> int:
         p = _p(args)
     except SystemExit:
         pass  # reported as a MISSING row below
-    checks = [
-        ("anthropic key", llm.have_credentials(), "set ANTHROPIC_API_KEY or run `ant auth login`"),
-        ("profile", p is not None, "copy profiles/example.yaml to profiles/<you>.yaml"),
-        ("resume", bool(p and p.resume_text), "set resume_path in your profile"),
-        ("playwright", _has("playwright"), "pip install playwright && playwright install chrome"),
-        ("gmail drafts", outreach.gmail_ready(), "optional: put credentials.json in ~/.jobfleet"),
-        ("shared board", board.summary().get("enabled", False), "optional: set JOBFLEET_BOARD"),
+
+    required = [
+        ("anthropic key", llm.have_credentials(),
+         "get one at console.anthropic.com, then set ANTHROPIC_API_KEY"),
+        ("profile", p is not None, "run:  jobfleet setup"),
+        ("resume", bool(p and p.resume_text),
+         "set resume_path in your profile (install pypdf if it is a PDF)"),
+        ("chrome driver", _has("playwright"), "run:  playwright install chrome"),
     ]
-    for name, ok, hint in checks:
-        print(f"  {name:<15}{'ok' if ok else 'MISSING':<8}{'' if ok else hint}")
-    print(f"\n  kill switch    {'SET (nothing will run)' if config.stopped() else 'clear'}")
-    print(f"  data           {config.home()}")
+    optional = [
+        ("pdf resumes", _has("pypdf") and _has("reportlab"), "pip install 'jobfleet[pdf]'"),
+        ("gmail drafts", outreach.gmail_ready(),
+         "put a Desktop-app credentials.json in ~/.jobfleet (otherwise drafts are .eml files)"),
+        ("shared board", board.summary().get("enabled", False),
+         "set JOBFLEET_BOARD to a synced folder to share finds with friends"),
+        ("scheduled runs", _scheduled(), "run:  jobfleet schedule --every 6h"),
+    ]
+
+    print("\n  required")
+    for name, ok, hint in required:
+        print(f"    {name:<16}{'ok' if ok else 'MISSING':<9}{'' if ok else hint}")
+    print("\n  optional")
+    for name, ok, hint in optional:
+        print(f"    {name:<16}{'on' if ok else 'off':<9}{'' if ok else hint}")
+
+    print(f"\n  {'kill switch':<17}{'SET -- nothing runs until `jobfleet resume`' if config.stopped() else 'clear'}")
+    print(f"  {'spend ceiling':<17}${llm._budget:.2f} per run        (JOBFLEET_MAX_SPEND)")
+    print(f"  {'parallel workers':<17}{pool.DEFAULT_WORKERS}                  (JOBFLEET_WORKERS)")
+    print(f"  {'data':<17}{config.home()}")
+
+    if p:
+        print(f"\n  profile '{p.name}': {len(p.titles)} target titles, "
+              f"{len(p.answers)} canned answers, auto_submit={p.auto_submit}")
+        thin = [n for n, v in (("titles", p.titles), ("keywords", p.keywords),
+                               ("story", p.story), ("answers", p.answers)) if not v]
+        if thin:
+            print(f"  worth filling in: {', '.join(thin)}")
+
+    missing = [n for n, ok, _ in required if not ok]
+    if missing:
+        print(f"\n  not ready yet: {', '.join(missing)}")
+        return 1
+    print("\n  ready. next:  jobfleet login    then    jobfleet run --dry")
     return 0
+
+
+def _scheduled() -> bool:
+    from . import schedule
+
+    return schedule.status() == "scheduled"
 
 
 def _has(mod: str) -> bool:
@@ -97,24 +154,59 @@ def cmd_reach(args) -> int:
         (p.name, p.name, args.limit),
     )
     if not rows:
-        print("no applied-to jobs without outreach yet")
+        print("no applied-to jobs without outreach yet -- run `jobfleet apply` first")
         return 0
-    for job in rows:
-        for contact in people.prospect(p, job):
+
+    print(f"researching {len(rows)} companies in parallel...")
+    # Finding people is the slowest step in a cycle and each company is
+    # independent, so this is where parallelism pays most.
+    found = pool.par_map(lambda job: (job, people.prospect(p, job)), rows, label="prospect")
+
+    drafted = 0
+    for pair in pool.kept(found):
+        job, contacts = pair
+        for contact in contacts:
             out = outreach.draft(p, contact, job)
+            drafted += out["status"] == "drafted"
             print(f"  {out['status']:<9} {contact['name']} <{contact['email']}> "
                   f"({contact['email_confidence']:.2f})  {out.get('subject','')[:50]}")
-    print(f"\ndrafts are in {outreach.drafts_folder(p)} or your Gmail drafts. You send them.")
+    if not drafted:
+        print("  no contacts cleared the evidence bar -- no email was invented for them")
+        return 0
+    print(f"\n{drafted} drafts in {outreach.drafts_folder(p)} or your Gmail drafts. You send them.")
+    print("After you send, run:  jobfleet mark <job-id> sent")
+    return 0
+
+
+def cmd_followup(args) -> int:
+    p = _p(args)
+    pending = outreach.pending_followups(p, days=args.after)
+    if not pending:
+        print(f"nothing sent more than {args.after} days ago is still unanswered.")
+        print("(follow-ups only cover email you marked sent: `jobfleet mark <job-id> sent`)")
+        return 0
+    for row in pending[: args.limit]:
+        out = outreach.followup(p, row)
+        print(f"  drafted   {out['to']}  Re: {row['subject'][:50]}")
+    print(f"\nOne follow-up per thread, then it stops. Send them yourself.")
     return 0
 
 
 def cmd_run(args) -> int:
-    for step in (cmd_find, cmd_apply, cmd_reach):
+    started = time.time()
+    for name, step in (("find", cmd_find), ("apply", cmd_apply), ("reach", cmd_reach)):
         if config.stopped():
             print("kill switch is set -- stopping")
             return 1
-        step(args)
-    print(json.dumps(llm.spend_report(), indent=1))
+        print(f"\n== {name} ==")
+        try:
+            step(args)
+        except llm.BudgetExceeded as exc:
+            print(f"\nstopped on the spend ceiling: {exc}")
+            break
+    report = llm.spend_report()
+    print(f"\ndone in {int(time.time() - started)}s  ·  about ${report['estimated_usd']:.2f}  ·  "
+          f"{int(report['cache_hit_rate'] * 100)}% of calls served from cache")
     return 0
 
 
@@ -165,9 +257,46 @@ def cmd_mark(args) -> int:
     return 0 if ok else 1
 
 
+def cmd_schedule(args) -> int:
+    from . import schedule
+
+    if args.remove:
+        print(schedule.remove())
+        return 0
+    print(schedule.install(hours=args.every, profile=args.profile or ""))
+    print("`jobfleet stop` pauses it without touching the schedule.")
+    print("`jobfleet schedule --remove` takes it back out.")
+    return 0
+
+
+def cmd_export(args) -> int:
+    print(f"wrote {analytics.export_csv(args.to)}")
+    return 0
+
+
 def cmd_stats(args) -> int:
-    print(json.dumps(analytics.report(), indent=1))
-    print(json.dumps({"cache": cache.stats(), "spend": llm.spend_report()}, indent=1))
+    report = analytics.report()
+    spend = llm.spend_report()
+
+    print("\n  applications")
+    for key, n in sorted(report["applications"].items()) or [("none yet", 0)]:
+        print(f"    {key:<28}{n}")
+    print("\n  drafts")
+    for key, n in sorted(report["drafts"].items()) or [("none yet", 0)]:
+        print(f"    {key:<28}{n}")
+
+    for kind in ("resume", "email"):
+        print(f"\n  {kind} angles          trials   score   outcomes")
+        for name, s in analytics.rank(kind):
+            print(f"    {name:<20}{s['trials']:>6}{s['rate']:>8}   {s['by_outcome'] or ''}")
+        if all(s["trials"] < analytics.MIN_TRIALS for _, s in analytics.rank(kind)):
+            print(f"    (still exploring -- needs {analytics.MIN_TRIALS} results per angle to call one)")
+
+    print(f"\n  cost this session   ${spend['estimated_usd']:.2f} of ${spend['budget_usd']:.2f} ceiling")
+    print(f"  cache               {cache.stats()['entries']} entries, "
+          f"{int(spend['cache_hit_rate'] * 100)}% hit rate this session")
+    if args.json:
+        print("\n" + json.dumps({"analytics": report, "cache": cache.stats(), "spend": spend}, indent=1))
     return 0
 
 
@@ -194,32 +323,45 @@ def build_parser() -> argparse.ArgumentParser:
         s.set_defaults(fn=fn)
         return s
 
-    add("doctor", cmd_doctor)
-    add("login", cmd_login)
-    f = add("find", cmd_find); f.add_argument("--limit", type=int, default=40)
-    a = add("apply", cmd_apply)
-    a.add_argument("--limit", type=int, default=20)
-    a.add_argument("--min-score", type=float, default=0.55, dest="min_score")
-    a.add_argument("--dry", action="store_true", help="fill everything but never submit")
-    r = add("reach", cmd_reach); r.add_argument("--limit", type=int, default=10)
-    run = add("run", cmd_run)
-    run.add_argument("--limit", type=int, default=20)
-    run.add_argument("--min-score", type=float, default=0.55, dest="min_score")
-    run.add_argument("--dry", action="store_true")
-    w = add("watch", cmd_watch)
+    def cycle_args(s):
+        s.add_argument("--limit", type=int, default=20)
+        s.add_argument("--min-score", type=float, default=0.55, dest="min_score")
+        s.add_argument("--dry", action="store_true", help="fill everything but never submit")
+        return s
+
+    add("setup", cmd_setup, help="build your profile from your resume")
+    add("doctor", cmd_doctor, help="check the install")
+    add("login", cmd_login, help="sign into the sites that need it, once")
+
+    f = add("find", cmd_find, help="search for jobs and score them")
+    f.add_argument("--limit", type=int, default=40)
+    cycle_args(add("apply", cmd_apply, help="fill and submit applications"))
+    r = add("reach", cmd_reach, help="find people and draft emails")
+    r.add_argument("--limit", type=int, default=10)
+    fu = add("followup", cmd_followup, help="second touch on unanswered email")
+    fu.add_argument("--after", type=int, default=5, help="days of silence first")
+    fu.add_argument("--limit", type=int, default=10)
+    cycle_args(add("run", cmd_run, help="find, apply, reach"))
+    w = cycle_args(add("watch", cmd_watch, help="keep running in this terminal"))
     w.add_argument("--every", default="6h")
-    w.add_argument("--limit", type=int, default=20)
-    w.add_argument("--min-score", type=float, default=0.55, dest="min_score")
-    w.add_argument("--dry", action="store_true")
-    d = add("dash", cmd_dash); d.add_argument("--port", type=int, default=8787)
-    b = add("board", cmd_board); b.add_argument("action", choices=["push", "pull", "status"])
-    m = add("mark", cmd_mark)
+    s = add("schedule", cmd_schedule, help="keep running without this terminal")
+    s.add_argument("--every", type=int, default=6, help="hours between runs")
+    s.add_argument("--remove", action="store_true")
+
+    d = add("dash", cmd_dash, help="the control panel")
+    d.add_argument("--port", type=int, default=8787)
+    b = add("board", cmd_board, help="sync the shared job board")
+    b.add_argument("action", choices=["push", "pull", "status"])
+    m = add("mark", cmd_mark, help="record what happened with a job")
     m.add_argument("job_id")
-    m.add_argument("outcome", choices=["reply", "interview", "offer", "rejection"])
+    m.add_argument("outcome", choices=list(analytics.OUTCOMES))
     m.add_argument("--kind", default="email", choices=["email", "resume"])
-    add("stats", cmd_stats)
-    add("stop", cmd_stop)
-    add("resume", cmd_resume)
+    st = add("stats", cmd_stats, help="what is working")
+    st.add_argument("--json", action="store_true")
+    e = add("export", cmd_export, help="everything as a CSV")
+    e.add_argument("--to", default="")
+    add("stop", cmd_stop, help="halt everything")
+    add("resume", cmd_resume, help="undo stop")
     return ap
 
 
@@ -230,7 +372,11 @@ def main(argv: list[str] | None = None) -> int:
     except config.Halted as exc:
         print(f"halted: {exc}")
         return 1
+    except llm.BudgetExceeded as exc:
+        print(f"\nspend ceiling reached: {exc}")
+        return 1
     except KeyboardInterrupt:
+        print("\nstopped.")
         return 130
 
 

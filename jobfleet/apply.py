@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import answers, config, db, discover, llm, resume
+from . import answers, config, db, discover, llm, pool, resume
 
 # Read every labelled control on the page, with enough context to answer it.
 _SCRAPE = """
@@ -281,9 +281,40 @@ def _finish(p, job, result, page, shots, own_ctx, ctx) -> dict[str, Any]:
     return result
 
 
+def prewarm(p: config.Profile, jobs: list[Any]) -> None:
+    """Do all the thinking before opening the browser.
+
+    Reading a posting and tailoring a resume are independent per job, so they run
+    in parallel here and land in the cache. The browser loop that follows is
+    necessarily sequential -- one Chrome window, one form at a time -- and it now
+    finds every description and resume already prepared instead of waiting on a
+    model call between each page.
+    """
+    if len(jobs) < 2:
+        return
+
+    def one(job):
+        description = discover.describe(job)
+        resume.prepare(p, job, description)
+
+    pool.par_map(one, jobs, label="prewarm")
+
+
+def _per_company_ok(p: config.Profile, job: Any, limit: int = 3) -> bool:
+    """Three applications to one company in a day reads as a bot, because it is."""
+    n = db.rows(
+        "SELECT COUNT(*) n FROM applications a JOIN jobs j ON j.id=a.job_id "
+        "WHERE a.profile=? AND j.company=? AND a.at > ?",
+        (p.name, job["company"], time.time() - 86400),
+    )[0]["n"]
+    return n < limit
+
+
 def run(p: config.Profile, jobs: list[Any], *, cap: int | None = None) -> list[dict[str, Any]]:
     """Apply to a list of jobs in one browser session, respecting the daily cap."""
     cap = cap if cap is not None else p.daily_apply_cap
+    prewarm(p, jobs)
+
     ctx, out = browser(p), []
     try:
         for job in jobs:
@@ -293,6 +324,9 @@ def run(p: config.Profile, jobs: list[Any], *, cap: int | None = None) -> list[d
             if db.applied_today(p.name) >= cap:
                 db.log("apply_capped", p.name, cap=cap)
                 break
+            if not _per_company_ok(p, job):
+                db.log("company_throttled", p.name, job["id"], company=job["company"])
+                continue
             out.append(apply_to(p, job, ctx=ctx))
     finally:
         close(ctx)

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import re
+import time
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
@@ -173,3 +174,71 @@ def gmail_ready() -> bool:
 
 def drafts_folder(p: config.Profile) -> Path:
     return config.home() / "drafts" / p.name
+
+
+# --------------------------------------------------------------------------
+# Follow-ups
+#
+# Most replies to cold email come from the second message, not the first. This
+# only touches threads you marked as actually sent (`jobfleet mark <id> sent`),
+# and it stops after one -- a third unanswered email is not persistence, it is
+# a spam complaint waiting to happen.
+# --------------------------------------------------------------------------
+
+_FOLLOWUP_SYSTEM = """You write ONE short follow-up to a cold email that got no reply.
+
+- 40 to 70 words. Three sentences is plenty.
+- Do not repeat the first email's pitch. Add one new, concrete thing: something \
+you noticed about their work, a relevant detail you left out, or a sharper \
+version of the ask.
+- No guilt, no "just bumping this to the top of your inbox", no "I know you're \
+busy". Do not apologise for writing.
+- End by making it trivial to decline or redirect.
+- Plain sentences. No em dashes. No signature block.
+
+Return the body only. No subject line -- it replies in the same thread."""
+
+
+def pending_followups(p: config.Profile, days: int = 5) -> list[Any]:
+    """Sent emails older than `days` with no reply and no follow-up yet."""
+    cutoff = time.time() - days * 86400
+    return db.rows(
+        """SELECT d.*, c.name, c.email, c.role, j.title, j.company
+           FROM drafts d
+           LEFT JOIN contacts c ON c.id = d.contact_id
+           LEFT JOIN jobs j ON j.id = d.job_id
+           WHERE d.profile = ? AND d.status = 'sent' AND d.at < ?
+             AND d.variant NOT LIKE 'followup%'
+             AND d.job_id NOT IN (
+               SELECT job_id FROM drafts WHERE profile = ? AND variant LIKE 'followup%'
+             )
+           ORDER BY d.at ASC""",
+        (p.name, cutoff, p.name),
+    )
+
+
+def followup(p: config.Profile, row: Any) -> dict[str, Any]:
+    """Draft a single follow-up to a sent email."""
+    config.check_stop()
+    body = llm.ask(
+        f"The original email, sent {int((time.time() - row['at']) / 86400)} days ago to "
+        f"{row['name']} ({row['role']}) at {row['company']} about the {row['title']} role:\n\n"
+        f"Subject: {row['subject']}\n{row['body']}\n\n"
+        f"Sender background: {llm.trim(p.story, 800)}",
+        system=_FOLLOWUP_SYSTEM,
+        model=p.model_for("write"),
+        effort=p.effort,
+        max_tokens=800,
+    ).text.strip()
+
+    contact = {"id": row["contact_id"], "name": row["name"] or "", "email": row["email"] or "",
+               "company": row["company"] or ""}
+    msg = {"subject": f"Re: {row['subject']}", "body": _sign(body, p), "variant": "followup"}
+    location = _to_gmail(p, contact, msg) or _to_file(p, contact, msg)
+    db.save_draft({
+        "contact_id": row["contact_id"], "job_id": row["job_id"], "profile": p.name,
+        "subject": msg["subject"], "body": msg["body"], "variant": "followup",
+        "location": location,
+    })
+    db.log("followup", p.name, row["job_id"], to=contact["email"], location=location)
+    return {"status": "drafted", "location": location, **msg, "to": contact["email"]}

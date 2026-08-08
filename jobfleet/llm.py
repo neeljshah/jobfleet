@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -48,14 +49,18 @@ _PRICE = {
 }
 
 _client: anthropic.Anthropic | None = None
+_lock = threading.RLock()
 
 
 def client() -> anthropic.Anthropic:
     global _client
-    if _client is None:
-        # Resolves ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or an `ant auth login`
-        # profile -- in that order. Don't hardcode a key.
-        _client = anthropic.Anthropic()
+    with _lock:
+        if _client is None:
+            # Resolves ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or an `ant auth login`
+            # profile -- in that order. Don't hardcode a key.
+            # max_retries covers 429/5xx with exponential backoff, which matters
+            # once several workers are calling at once.
+            _client = anthropic.Anthropic(max_retries=4)
     return _client
 
 
@@ -90,17 +95,53 @@ class Reply:
 
 
 _spend: list[Usage] = []
+# Hard ceiling for one process. Nobody should discover the cost of a runaway
+# loop on their statement. Override with JOBFLEET_MAX_SPEND=5.00, or 0 for none.
+_budget = float(os.environ.get("JOBFLEET_MAX_SPEND", "10.0"))
+
+
+class BudgetExceeded(RuntimeError):
+    """Raised when this run has spent its ceiling. Not an error in the code --
+    a guardrail doing its job."""
+
+
+def set_budget(dollars: float) -> None:
+    global _budget
+    _budget = dollars
+
+
+def spent() -> float:
+    with _lock:
+        return sum(u.dollars for u in _spend if not u.cached_locally)
+
+
+def _charge(u: Usage) -> None:
+    with _lock:
+        _spend.append(u)
+
+
+def check_budget() -> None:
+    if _budget and spent() >= _budget:
+        raise BudgetExceeded(
+            f"this run has spent about ${spent():.2f}, at the ${_budget:.2f} ceiling. "
+            f"Raise it with JOBFLEET_MAX_SPEND, or run `jobfleet stats` to see where it went."
+        )
 
 
 def spend_report() -> dict[str, Any]:
-    live = [u for u in _spend if not u.cached_locally]
+    with _lock:
+        live = [u for u in _spend if not u.cached_locally]
+        cached = sum(1 for u in _spend if u.cached_locally)
+        calls = len(_spend)
     return {
-        "calls": len(_spend),
-        "served_from_disk_cache": sum(1 for u in _spend if u.cached_locally),
+        "calls": calls,
+        "served_from_disk_cache": cached,
+        "cache_hit_rate": round(cached / calls, 3) if calls else 0.0,
         "input_tokens": sum(u.input_tokens for u in live),
         "output_tokens": sum(u.output_tokens for u in live),
         "cache_read_tokens": sum(u.cache_read for u in live),
         "estimated_usd": round(sum(u.dollars for u in live), 4),
+        "budget_usd": _budget,
     }
 
 
@@ -125,14 +166,17 @@ def ask(
     config.check_stop()
     req = _build(prompt, system, model, effort, max_tokens, schema, tools)
 
+    # Cache lookup happens before the budget check on purpose: a cached answer
+    # costs nothing, so being at the ceiling should not block it.
     if cacheable:
         k = cache.key("llm", req)
         hit = cache.get(k)
         if hit is not None:
             u = Usage(model=model, cached_locally=True)
-            _spend.append(u)
+            _charge(u)
             return Reply(text=hit, usage=u)
 
+    check_budget()
     resp = client().messages.create(**req)
 
     if resp.stop_reason == "refusal":
@@ -146,7 +190,7 @@ def ask(
         cache_read=getattr(resp.usage, "cache_read_input_tokens", 0) or 0,
         cache_write=getattr(resp.usage, "cache_creation_input_tokens", 0) or 0,
     )
-    _spend.append(u)
+    _charge(u)
     if cacheable and text:
         cache.put(cache.key("llm", req), text, ttl)
     return Reply(text=text, usage=u, raw=resp)

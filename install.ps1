@@ -28,32 +28,25 @@ Write-Host "  installing Chrome driver..."
 $home_dir = Join-Path $env:USERPROFILE ".jobfleet"
 New-Item -ItemType Directory -Force -Path $home_dir | Out-Null
 
-# Personal profile scaffold
-$name = Read-Host "Your first name (used to name your profile file)"
-if ([string]::IsNullOrWhiteSpace($name)) { $name = "me" }
-$slug = ($name.ToLower() -replace '[^a-z0-9]', '')
-$dest = "profiles\$slug.yaml"
-if (-not (Test-Path $dest)) {
-  Copy-Item "profiles\example.yaml" $dest
-  Write-Host "  created $dest" -ForegroundColor Green
-}
-
 if (-not $env:ANTHROPIC_API_KEY) {
-  $key = Read-Host "Anthropic API key (from console.anthropic.com, blank to skip)"
+  Write-Host ""
+  Write-Host "  You need an Anthropic API key: https://console.anthropic.com"
+  $key = Read-Host "  Paste it here (or press Enter to set it later)"
   if ($key) {
     [Environment]::SetEnvironmentVariable("ANTHROPIC_API_KEY", $key, "User")
     $env:ANTHROPIC_API_KEY = $key
   }
 }
-[Environment]::SetEnvironmentVariable("JOBFLEET_PROFILE", $slug, "User")
-$env:JOBFLEET_PROFILE = $slug
+
+# Build the profile from their resume rather than making them edit YAML.
+Write-Host ""
+& ".\.venv\Scripts\jobfleet.exe" setup
 
 Write-Host ""
-Write-Host "Done. Next:" -ForegroundColor Green
-Write-Host "  1. Edit $dest  (resume path, what you want, your canned answers)"
-Write-Host "  2. .\.venv\Scripts\jobfleet.exe doctor"
-Write-Host "  3. .\.venv\Scripts\jobfleet.exe login     (sign in once, sessions persist)"
-Write-Host "  4. .\.venv\Scripts\jobfleet.exe dash      (control panel + stop button)"
-Write-Host "  5. .\.venv\Scripts\jobfleet.exe run"
+Write-Host "Installed. From here:" -ForegroundColor Green
+Write-Host "  .\.venv\Scripts\jobfleet.exe doctor       what is wired up, and what is missing"
+Write-Host "  .\.venv\Scripts\jobfleet.exe login        sign in once; sessions persist"
+Write-Host "  .\.venv\Scripts\jobfleet.exe run --dry    a full cycle that submits nothing"
+Write-Host "  .\.venv\Scripts\jobfleet.exe dash         watch it, and stop it"
 Write-Host ""
 Write-Host "Stop everything at any time:  .\.venv\Scripts\jobfleet.exe stop" -ForegroundColor Yellow

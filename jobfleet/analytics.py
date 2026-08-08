@@ -35,7 +35,10 @@ VARIANTS: dict[str, dict[str, str]] = {
 }
 
 # Outcomes worth counting, and what each is worth when ranking a variant.
-WEIGHTS = {"reply": 1.0, "interview": 3.0, "offer": 10.0, "rejection": 0.0}
+# "sent" is a trial with no result yet -- it counts toward the denominator, so a
+# variant that goes out often and never gets a reply correctly ranks low.
+WEIGHTS = {"sent": 0.0, "reply": 1.0, "interview": 3.0, "offer": 10.0, "rejection": 0.0}
+OUTCOMES = tuple(WEIGHTS)
 
 
 def pick_variant(kind: str, profile: str) -> str:
@@ -107,6 +110,40 @@ def mark(kind: str, job_id: str, outcome: str) -> bool:
         return False
     record(kind, row[0]["variant"] or "", outcome, profile=row[0]["profile"], job_id=job_id)
     if kind == "email":
-        db.conn().execute("UPDATE drafts SET status=? WHERE job_id=?", (outcome, job_id))
-        db.conn().commit()
+        db.write("UPDATE drafts SET status=? WHERE job_id=?", (outcome, job_id))
     return True
+
+
+def export_csv(path: str = "") -> str:
+    """Every application and draft as one CSV, for your own records or a
+    spreadsheet. Nothing here is proprietary -- it is your job search."""
+    import csv
+    import time as _time
+
+    from . import config
+
+    target = path or str(config.home() / f"jobfleet-{_time.strftime('%Y-%m-%d')}.csv")
+    rows = db.rows(
+        """SELECT j.company, j.title, j.location, j.url, j.score, j.reason,
+                  a.profile, a.status AS application, a.variant AS resume_angle,
+                  a.detail, a.at AS applied_at,
+                  c.name AS contact, c.email AS contact_email, c.email_confidence,
+                  d.subject AS email_subject, d.status AS email_status, d.variant AS email_angle
+           FROM jobs j
+           LEFT JOIN applications a ON a.job_id = j.id
+           LEFT JOIN drafts d ON d.job_id = j.id
+           LEFT JOIN contacts c ON c.id = d.contact_id
+           ORDER BY j.score DESC"""
+    )
+    with open(target, "w", newline="", encoding="utf-8") as fh:
+        if not rows:
+            fh.write("no data yet\n")
+            return target
+        writer = csv.DictWriter(fh, fieldnames=rows[0].keys())
+        writer.writeheader()
+        for r in rows:
+            row = dict(r)
+            if row.get("applied_at"):
+                row["applied_at"] = _time.strftime("%Y-%m-%d %H:%M", _time.localtime(row["applied_at"]))
+            writer.writerow(row)
+    return target

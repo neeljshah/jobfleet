@@ -9,7 +9,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from . import config, db, llm, search
+from . import config, db, llm, pool, search
 
 JOBS_SCHEMA = {
     "type": "object",
@@ -70,38 +70,37 @@ def _queries(p: config.Profile) -> list[str]:
 
 
 def find(p: config.Profile, *, limit: int = 40, freshness_hours: int = 12) -> list[dict[str, Any]]:
-    """Search the live web for openings matching the profile."""
-    found: dict[str, dict[str, Any]] = {}
-    for q in _queries(p):
-        config.check_stop()
-        question = (
+    """Search the live web for openings matching the profile.
+
+    Queries run in parallel -- they are independent, and searching twelve ways
+    one at a time is most of what used to make a cycle slow.
+    """
+    queries = _queries(p)
+
+    def one(q: str) -> list[dict[str, Any]]:
+        return search.research(
             f"Find currently open job postings for: {q}.\n"
             f"Only include postings you can link directly to an application page "
             f"(company careers site, Greenhouse, Lever, Ashby, Workday, or the "
             f"board's own posting page). Skip aggregator landing pages, expired "
             f"postings, and anything you cannot confirm is still open.\n"
-            f"Return up to 15 postings."
-        )
-        try:
-            result = search.research(
-                question,
-                JOBS_SCHEMA,
-                model=p.model_for("read"),
-                effort="medium",
-                ttl=freshness_hours * 3600,
-            )
-        except Exception as exc:  # a failed query shouldn't kill the run
-            db.log("discover_error", p.name, query=q, error=str(exc))
-            continue
-        for j in result.get("jobs", []):
+            f"Return up to 15 postings.",
+            JOBS_SCHEMA,
+            model=p.model_for("read"),
+            effort="medium",
+            ttl=freshness_hours * 3600,
+        ).get("jobs", [])
+
+    found: dict[str, dict[str, Any]] = {}
+    for batch in pool.kept(pool.par_map(one, queries, label="discover")):
+        for j in batch:
             if not j.get("url") or _excluded(j, p):
                 continue
             j["source"] = "web_search"
             found[db.fingerprint(j["company"], j["title"], j["url"])] = j
-        if len(found) >= limit:
-            break
+
     jobs = list(found.values())[:limit]
-    db.log("discover", p.name, queries=len(_queries(p)), found=len(jobs))
+    db.log("discover", p.name, queries=len(queries), found=len(jobs))
     return jobs
 
 

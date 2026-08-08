@@ -21,31 +21,29 @@ echo "  installing Chrome driver..."
 
 mkdir -p "$HOME/.jobfleet"
 
-read -r -p "Your first name (used to name your profile file): " NAME
-NAME=${NAME:-me}
-SLUG=$(echo "$NAME" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')
-DEST="profiles/$SLUG.yaml"
-if [ ! -f "$DEST" ]; then
-  cp profiles/example.yaml "$DEST"
-  echo "  created $DEST"
-fi
-
 RC="$HOME/.bashrc"; [ -n "${ZSH_VERSION:-}" ] && RC="$HOME/.zshrc"
-grep -q JOBFLEET_PROFILE "$RC" 2>/dev/null || echo "export JOBFLEET_PROFILE=$SLUG" >> "$RC"
-
 if [ -z "${ANTHROPIC_API_KEY:-}" ]; then
-  read -r -p "Anthropic API key (console.anthropic.com, blank to skip): " KEY
-  [ -n "$KEY" ] && echo "export ANTHROPIC_API_KEY=$KEY" >> "$RC"
+  echo
+  echo "  You need an Anthropic API key: https://console.anthropic.com"
+  read -r -p "  Paste it here (or leave blank to set it later): " KEY
+  if [ -n "$KEY" ]; then
+    grep -q ANTHROPIC_API_KEY "$RC" 2>/dev/null || echo "export ANTHROPIC_API_KEY=$KEY" >> "$RC"
+    export ANTHROPIC_API_KEY="$KEY"
+  fi
 fi
+
+# Build the profile from their resume rather than making them edit YAML.
+echo
+./.venv/bin/jobfleet setup || true
 
 cat <<EOF
 
-Done. Next:
-  1. Edit $DEST  (resume path, what you want, your canned answers)
-  2. ./.venv/bin/jobfleet doctor
-  3. ./.venv/bin/jobfleet login     # sign in once, sessions persist
-  4. ./.venv/bin/jobfleet dash      # control panel + stop button
-  5. ./.venv/bin/jobfleet run
+Installed. From here:
+  ./.venv/bin/jobfleet doctor       what is wired up, and what is missing
+  ./.venv/bin/jobfleet login        sign in once; sessions persist
+  ./.venv/bin/jobfleet run --dry    a full cycle that submits nothing
+  ./.venv/bin/jobfleet dash         watch it, and stop it
 
 Stop everything at any time:  ./.venv/bin/jobfleet stop
+Tip: add ./.venv/bin to your PATH and drop the long prefix.
 EOF

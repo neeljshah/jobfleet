@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import analytics, config, db, llm
+from . import analytics, ats, config, db, llm
 
 _SYSTEM = """You tailor an existing resume to one job posting.
 
@@ -27,23 +27,44 @@ reason. Match the source's formatting conventions.
 
 
 def tailor(p: config.Profile, job: Any, description: str = "") -> tuple[str, str]:
-    """Return (resume_text, variant_name). Variant is tracked for A/B analysis."""
+    """Return (resume_text, variant_name). Variant is tracked for A/B analysis.
+
+    After the first draft, a free keyword check (no model call) measures how much
+    of the posting's own vocabulary survived. If coverage is weak, one retry gets
+    the misses named explicitly -- still bounded by "only if the candidate's real
+    experience supports it".
+    """
     source = p.resume_text
     if not source:
         raise SystemExit(f"profile '{p.name}' has no readable resume_path")
 
     variant = analytics.pick_variant("resume", p.name)
     angle = analytics.VARIANTS["resume"][variant]
+    posting = llm.trim(description or job["description"] or "", 3000)
     prompt = (
         f"Posting:\n"
         f"  {job['title']} at {job['company']} ({job['location']})\n"
-        f"{llm.trim(description or job['description'] or '', 3000)}\n\n"
+        f"{posting}\n\n"
         f"Emphasis for this version: {angle}\n\n"
         f"Source resume (the only facts you may use):\n{source}"
     )
     text = llm.ask(
         prompt, system=_SYSTEM, model=p.model_for("write"), effort=p.effort, max_tokens=6000
     ).text
+
+    report = ats.coverage(text, posting)
+    if ats.verdict(report["score"]) == "weak" and report["terms"] >= 8:
+        hint = ats.improve_hint(report)
+        retry = llm.ask(
+            f"{prompt}\n\nYour previous draft missed terms the posting relies on.\n{hint}",
+            system=_SYSTEM, model=p.model_for("write"), effort=p.effort, max_tokens=6000,
+        ).text
+        if ats.coverage(retry, posting)["score"] > report["score"]:
+            text, report = retry, ats.coverage(retry, posting)
+        db.log("resume_retry", p.name, job["id"], score=report["score"])
+
+    db.log("ats", p.name, job["id"], score=report["score"], verdict=ats.verdict(report["score"]),
+           missing=report["missing"][:10])
     return text, variant
 
 

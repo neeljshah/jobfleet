@@ -8,10 +8,14 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import threading
 import time
 from typing import Any, Iterable
 
 from . import config
+
+# Workers share one connection, so every write goes through this lock.
+_lock = threading.RLock()
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -64,6 +68,14 @@ def conn() -> sqlite3.Connection:
     return _conn
 
 
+def write(sql: str, args: Iterable[Any] = ()) -> sqlite3.Cursor:
+    """Every mutation goes through here so concurrent workers cannot interleave."""
+    with _lock:
+        cur = conn().execute(sql, tuple(args))
+        conn().commit()
+        return cur
+
+
 def fingerprint(company: str, title: str, url: str = "") -> str:
     """Stable job id. Two friends who find the same req produce the same id,
     which is what makes cross-person dedupe work."""
@@ -75,7 +87,7 @@ def fingerprint(company: str, title: str, url: str = "") -> str:
 
 def save_job(job: dict[str, Any], found_by: str) -> str:
     jid = job.get("id") or fingerprint(job.get("company", ""), job.get("title", ""), job.get("url", ""))
-    conn().execute(
+    write(
         """INSERT OR IGNORE INTO jobs
            (id, company, title, url, location, source, salary, description, score, reason, found_by, found_at)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
@@ -86,13 +98,11 @@ def save_job(job: dict[str, Any], found_by: str) -> str:
             found_by, time.time(),
         ),
     )
-    conn().commit()
     return jid
 
 
 def score_job(job_id: str, score: float, reason: str) -> None:
-    conn().execute("UPDATE jobs SET score=?, reason=? WHERE id=?", (score, reason, job_id))
-    conn().commit()
+    write("UPDATE jobs SET score=?, reason=? WHERE id=?", (score, reason, job_id))
 
 
 def unapplied(profile: str, limit: int = 50, min_score: float = 0.0) -> list[sqlite3.Row]:
@@ -105,8 +115,10 @@ def unapplied(profile: str, limit: int = 50, min_score: float = 0.0) -> list[sql
     ).fetchall()
 
 
-def record_application(job_id: str, profile: str, status: str, **extra: Any) -> None:
-    conn().execute(
+def record_application(job_id: str, profile: str, status: str, /, **extra: Any) -> None:
+    """Positional-only for the same reason as `log`: callers splat a result dict
+    that carries its own `job_id` and `status` keys."""
+    write(
         """INSERT INTO applications (job_id, profile, status, variant, resume_path, screenshot, detail, at)
            VALUES (?,?,?,?,?,?,?,?)
            ON CONFLICT(job_id, profile) DO UPDATE SET
@@ -117,7 +129,6 @@ def record_application(job_id: str, profile: str, status: str, **extra: Any) -> 
             extra.get("screenshot", ""), extra.get("detail", ""), time.time(),
         ),
     )
-    conn().commit()
 
 
 def applied_today(profile: str) -> int:
@@ -136,7 +147,7 @@ def drafted_today(profile: str) -> int:
 
 
 def save_contact(c: dict[str, Any]) -> int | None:
-    cur = conn().execute(
+    cur = write(
         """INSERT OR IGNORE INTO contacts
            (job_id, company, name, role, email, email_confidence, linkedin, evidence, at)
            VALUES (?,?,?,?,?,?,?,?,?)""",
@@ -146,7 +157,6 @@ def save_contact(c: dict[str, Any]) -> int | None:
             json.dumps(c.get("evidence", [])), time.time(),
         ),
     )
-    conn().commit()
     if cur.lastrowid:
         return cur.lastrowid
     row = conn().execute(
@@ -156,7 +166,7 @@ def save_contact(c: dict[str, Any]) -> int | None:
 
 
 def save_draft(d: dict[str, Any]) -> int:
-    cur = conn().execute(
+    cur = write(
         """INSERT INTO drafts (contact_id, job_id, profile, subject, body, variant, location, at)
            VALUES (?,?,?,?,?,?,?,?)""",
         (
@@ -164,16 +174,22 @@ def save_draft(d: dict[str, Any]) -> int:
             d.get("body", ""), d.get("variant", ""), d.get("location", ""), time.time(),
         ),
     )
-    conn().commit()
     return cur.lastrowid
 
 
-def log(kind: str, profile: str = "", job_id: str = "", **payload: Any) -> None:
-    conn().execute(
+def log(kind: str, profile: str = "", job_id: str = "", /, **payload: Any) -> None:
+    """Append an event.
+
+    The three leading parameters are positional-only on purpose. Callers pass
+    arbitrary payloads (`**result`, `**contact`), and those dicts routinely carry
+    their own `kind` or `job_id` keys -- without the `/` those collide with the
+    parameter names and raise TypeError at runtime, in exactly the paths that
+    only execute during a real run.
+    """
+    write(
         "INSERT INTO events (kind, profile, job_id, payload, at) VALUES (?,?,?,?,?)",
         (kind, profile, job_id, json.dumps(payload, default=str), time.time()),
     )
-    conn().commit()
 
 
 def rows(sql: str, args: Iterable[Any] = ()) -> list[sqlite3.Row]:
