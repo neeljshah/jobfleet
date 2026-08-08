@@ -139,11 +139,55 @@ def _to_gmail(p: config.Profile, contact: dict[str, Any], msg: dict[str, str]) -
         return ""
 
 
+def send_draft(p: config.Profile, row: Any) -> dict[str, Any]:
+    """Send a draft that is already filed in Gmail.
+
+    Off unless the profile sets `auto_send: true`. Read docs/SAFETY.md before
+    turning it on: the risk is not that a message is rude, it is that volume
+    sending from a personal address gets that address filtered, after which
+    every mail you send -- including replies recruiters asked for -- lands in
+    junk, silently, for weeks.
+    """
+    if not p.raw.get("auto_send", False):
+        return {"status": "blocked",
+                "reason": "auto_send is not enabled in your profile",
+                "location": row["location"]}
+    if db.rows("SELECT COUNT(*) n FROM drafts WHERE profile=? AND status='sent' AND at>?",
+               (p.name, time.time() - 86400))[0]["n"] >= p.daily_draft_cap:
+        return {"status": "capped", "cap": p.daily_draft_cap}
+
+    location = row["location"] or ""
+    if not location.startswith("gmail:"):
+        return {"status": "manual",
+                "reason": "this draft is an .eml file, not a Gmail draft; open and send it",
+                "location": location}
+
+    creds = gmail_credentials()
+    if creds is None:
+        return {"status": "error", "reason": "Gmail is not configured"}
+    try:
+        from googleapiclient.discovery import build
+
+        service = build("gmail", "v1", credentials=creds, cache_discovery=False)
+        sent = service.users().drafts().send(
+            userId="me", body={"id": location.split(":", 1)[1]}
+        ).execute()
+    except Exception as exc:
+        db.log("send_error", p.name, error=str(exc)[:300])
+        return {"status": "error", "reason": str(exc)[:300]}
+
+    db.write("UPDATE drafts SET status='sent' WHERE id=?", (row["id"],))
+    db.log("sent", p.name, row["job_id"], draft=row["id"], message=sent.get("id"))
+    return {"status": "sent", "message_id": sent.get("id"), "subject": row["subject"]}
+
+
 def gmail_credentials():
     """Load or run the Gmail OAuth flow. Needs credentials.json in ~/.jobfleet.
 
-    Scope is compose-only: this can create drafts and cannot send, read, or
-    delete mail. That limit is enforced by Google, not by this code.
+    The scope is `gmail.compose`, which manages drafts and can send them. It
+    cannot read your inbox, your existing mail, or your contacts -- that needs
+    `gmail.readonly`, which this never requests. Sending is gated by the
+    profile's `auto_send` flag, not by the scope.
     """
     try:
         from google.auth.transport.requests import Request

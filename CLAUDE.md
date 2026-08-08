@@ -15,6 +15,12 @@ you touch anything.
 If it is genuinely unclear, ask once. "Help me get a job" is operating. "Add
 support for X" is developing.
 
+**No API key set?** Then you are the model. Run `/jobfleet`, or follow
+`.claude/commands/jobfleet.md` directly: you search, judge, and write, and the
+`jobfleet agent` verbs drive Chrome, fill forms, and keep the database. Full
+tool surface in [docs/AGENT-MODE.md](docs/AGENT-MODE.md). Everything below still
+applies — especially the rule immediately after this.
+
 ---
 
 ## The one rule that outranks everything
@@ -223,9 +229,9 @@ grep -rInE "sk-ant|ghp_|AKIA[0-9A-Z]{16}" --include=*.py --include=*.md .
 
 Requests that sound reasonable and are not:
 
-- **Auto-sending email.** See below. If the user insists after being told the
-  tradeoff, that is their call — but do not add it silently, and do not make it
-  the default.
+- **Making auto-send the default.** It exists behind `auto_send: true` because
+  users asked for it. Leave it off in the shipped examples, and do not enable it
+  in someone's profile for them.
 - **CAPTCHA solving, bot-detection evasion, or login automation.** Out of scope.
   The person logs in once, by hand.
 - **Scraping sites that block scrapers.** Discovery goes through search and the

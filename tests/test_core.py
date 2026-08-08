@@ -361,6 +361,65 @@ def test_github_url_parsing():
     assert not sources.GITHUB_USER.search("https://github.com/octocat/hello-world")
 
 
+def test_agent_verbs_emit_parseable_json():
+    import io
+    from contextlib import redirect_stdout
+
+    from jobfleet import agent
+
+    p = config.Profile(name="agent-tester", titles=["analyst"], answers={"x": "y"})
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        agent.status(p)
+    data = json.loads(buf.getvalue())
+    assert data["profile"]["name"] == "agent-tester"
+    assert "counts" in data and "halted" in data
+
+
+def test_agent_add_jobs_skips_incomplete_records():
+    import io
+    from contextlib import redirect_stdout
+
+    from jobfleet import agent
+
+    p = config.Profile(name="agent-tester")
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        agent.add_jobs(p, {"jobs": [
+            {"company": "Real Co", "title": "Analyst", "url": "https://r.co/1", "score": 0.7},
+            {"company": "No URL Co", "title": "Analyst"},          # dropped
+            {"url": "https://x.co/2", "title": "Orphan"},          # dropped
+        ]})
+    assert json.loads(buf.getvalue())["saved"] == 1
+
+
+def test_agent_contact_refuses_a_missing_email():
+    import io
+    from contextlib import redirect_stdout
+
+    from jobfleet import agent
+
+    p = config.Profile(name="agent-tester")
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        agent.contact(p, "job1", {"name": "Someone", "email": ""})
+    # Recording a contact with no address would let a guess through later.
+    assert "error" in json.loads(buf.getvalue())
+
+
+def test_send_is_blocked_unless_the_profile_opts_in():
+    from jobfleet import outreach
+
+    row = {"id": 1, "location": "gmail:abc", "subject": "hi", "job_id": "j1"}
+    off = config.Profile(name="agent-tester")
+    assert outreach.send_draft(off, row)["status"] == "blocked"
+
+    # Opted in, but the draft is a file rather than a Gmail draft: still no send.
+    on = config.Profile(name="agent-tester", raw={"auto_send": True})
+    as_file = dict(row, location="/tmp/x.eml")
+    assert outreach.send_draft(on, as_file)["status"] == "manual"
+
+
 def test_every_cli_command_parses():
     from jobfleet.cli import build_parser
 
@@ -370,7 +429,7 @@ def test_every_cli_command_parses():
         ["reach"], ["followup", "--after", "3"], ["run"], ["watch", "--every", "6h"],
         ["schedule", "--every", "6"], ["schedule", "--remove"], ["dash", "--port", "9000"],
         ["board", "pull"], ["mark", "abc", "sent"], ["mark", "abc", "reply", "--kind", "resume"],
-        ["stats", "--json"], ["export"], ["stop"], ["resume"], ["enrich"],
+        ["stats", "--json"], ["export"], ["stop"], ["resume"], ["enrich"], ["send"], ["agent","status"], ["agent","fill","--job","x"],
     ):
         assert parser.parse_args(argv).fn is not None
 

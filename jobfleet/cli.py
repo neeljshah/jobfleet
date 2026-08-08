@@ -334,6 +334,63 @@ def cmd_stats(args) -> int:
     return 0
 
 
+def cmd_agent(args) -> int:
+    """Verbs for Claude Code to drive. JSON in, JSON out, no API key involved."""
+    from . import agent
+
+    p = _p(args)
+    try:
+        if args.verb == "status":
+            return agent.status(p)
+        if args.verb == "add-jobs":
+            return agent.add_jobs(p, agent.stdin_json())
+        if args.verb == "queue":
+            return agent.queue(p, args.limit, args.min_score)
+        if args.verb == "posting":
+            return agent.posting(p, args.job)
+        if args.verb == "save-resume":
+            return agent.save_resume(p, args.job, args.file, args.variant)
+        if args.verb == "fields":
+            return agent.fields(p, args.job)
+        if args.verb == "fill":
+            payload = agent.stdin_json()
+            return agent.fill(p, args.job, payload.get("fields", payload), args.file)
+        if args.verb == "submit":
+            return agent.submit(p, args.job)
+        if args.verb == "contact":
+            return agent.contact(p, args.job, agent.stdin_json())
+        if args.verb == "draft":
+            return agent.draft(p, args.job, agent.stdin_json())
+        if args.verb == "send":
+            return agent.send(p, args.draft)
+        print(f"unknown verb: {args.verb}")
+        return 1
+    finally:
+        if args.verb in ("submit", "close"):
+            agent.close()
+
+
+def cmd_send(args) -> int:
+    p = _p(args)
+    from . import outreach
+
+    rows = db.rows(
+        "SELECT * FROM drafts WHERE profile=? AND status='drafted' ORDER BY at LIMIT ?",
+        (p.name, args.limit))
+    if not rows:
+        print("no drafts waiting")
+        return 0
+    if not p.raw.get("auto_send", False):
+        print(f"{len(rows)} drafts waiting, but auto_send is off in your profile.")
+        print("They are in your Gmail drafts. Set `auto_send: true` to send from here.")
+        return 1
+    for row in rows:
+        result = outreach.send_draft(p, row)
+        print(f"  {result['status']:<9} {row['subject'][:60]}"
+              f"{'  ' + result.get('reason', '') if result['status'] != 'sent' else ''}")
+    return 0
+
+
 def cmd_stop(args) -> int:
     config.stop()
     print(f"stopped. {config.STOP_FILE} exists; every loop halts. `jobfleet resume` to clear.")
@@ -395,6 +452,20 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--json", action="store_true")
     e = add("export", cmd_export, help="everything as a CSV")
     e.add_argument("--to", default="")
+    sd = add("send", cmd_send, help="send drafts (needs auto_send in your profile)")
+    sd.add_argument("--limit", type=int, default=10)
+
+    ag = add("agent", cmd_agent, help="JSON verbs for Claude Code to drive (no API key)")
+    ag.add_argument("verb", choices=["status", "add-jobs", "queue", "posting", "save-resume",
+                                     "fields", "fill", "submit", "contact", "draft",
+                                     "send", "close"])
+    ag.add_argument("--job", default="", help="job id")
+    ag.add_argument("--file", default="", help="path to a resume file")
+    ag.add_argument("--variant", default="agent")
+    ag.add_argument("--draft", type=int, default=0)
+    ag.add_argument("--limit", type=int, default=20)
+    ag.add_argument("--min-score", type=float, default=0.0, dest="min_score")
+
     add("stop", cmd_stop, help="halt everything")
     add("resume", cmd_resume, help="undo stop")
     return ap

@@ -11,8 +11,10 @@ on their own machine, and starts it themselves. There is no remote control, no
 beacon, no telemetry, and no auto-start. `jobfleet schedule` exists and is
 opt-in, one command, and removable with one command.
 
-**It does not send email on its own.** No send path exists in the code. See
-[Why drafts](#why-outreach-is-drafts-only).
+**It does not send email unless you turn that on.** Drafting is the default and
+the shipped examples keep it that way. Setting `auto_send: true` in a profile
+enables `jobfleet send` and the agent-mode send verb, both still capped by
+`daily_draft_cap`. See [Why drafts are the default](#why-outreach-is-drafts-only).
 
 **It does not invent facts.** Not an employer, a date, a degree, a certification,
 a metric, or an email address. Every generation prompt forbids it, and the email
@@ -31,9 +33,10 @@ search; page reads go through the web-fetch tool.
 ## Why outreach is drafts-only
 
 Everything up to the send button is automated: finding the person, verifying the
-address, researching why them, writing the message. The send button is a human's.
+address, researching why them, writing the message. By default the send button
+is a human's, and `auto_send: true` is what changes that.
 
-Two reasons, both concrete.
+Two reasons it is the default, both concrete.
 
 **Deliverability.** Auto-blasting cold email at volume gets a personal domain
 into spam filters within about a week. After that, every message that person
@@ -95,9 +98,15 @@ Deleting the repo folder and `~/.jobfleet` removes every trace.
 
 ## Gmail scope
 
-The Gmail integration requests `gmail.compose` only. That scope can create drafts
-and cannot send, read, or delete mail. The limit is enforced by Google, not by
-this code, so it holds even if the code is wrong.
+The Gmail integration requests `gmail.compose` only. That scope manages drafts
+**and can send them**; it cannot read your inbox, your existing mail, or your
+contacts, which would need `gmail.readonly` — never requested here.
+
+An earlier version of this document claimed the scope could not send. That was
+wrong, and the distinction matters: sending is gated by the profile's
+`auto_send` flag, which is application logic, not by Google's permission model.
+If you want a hard guarantee that nothing can ever send, do not connect Gmail at
+all — the `.eml` fallback has no send path of any kind.
 
 Without Gmail set up, drafts are written as `.eml` files that open in any mail
 client. Nothing about outreach requires giving this system access to your inbox.
@@ -111,5 +120,8 @@ Fine — they are decisions, not commandments. But:
 - Say plainly in the commit what harm the constraint was preventing, so the next
   person knows what they are taking on.
 
-The two that should not become configurable: unanswerable required questions
-stopping a submission, and the absence of an auto-send path for cold email.
+The one that should not become configurable: **unanswerable required questions
+stop a submission.** Everything else here is a default worth defending, not a
+law. If you enable `auto_send`, keep the daily cap low, send from an address
+whose reputation you can afford to spend, and read the first ten before you stop
+reading them.
