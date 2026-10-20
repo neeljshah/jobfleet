@@ -401,7 +401,7 @@ people = search.research(
     effort="high",
 )
 facts = search.facts("What did Acme ship in 2026?")   # sourced list
-page  = search.fetch("https://acme.com/careers")      # cached a week
+page  = search.fetch("https://example.com/careers")   # cached a week
 ```
 
 Every result is disk-cached, and the research prompt forbids unsourced claims —
